@@ -9,6 +9,7 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 | `vendor/tf.min.js` | TensorFlow.js 4.22.0, runs the model in the browser |
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
+| `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, stop at the camera, Bluetooth, MG996R pusher arm, STOP button |
 | `tests/` | `npm test` runs 20 classifier and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
@@ -32,6 +33,59 @@ Everything runs on the device. No photo is sent to any AI service.
 - For more detail, make per-food labels, for example "Banana – fresh", "Banana – eat soon" and "Banana – spoiled".
 
 > It judges what the camera can see: colour, mould and texture. It can't smell or test for germs, so it's a learning and demo tool, not a food safety test.
+
+
+## Conveyor belt (ESP32 + Bluetooth)
+
+Food tokens (printed food photos on stiff tiles) ride a belt past the camera. The belt stops with each token under the camera, the app scans it, and the ESP32 acts on the answer:
+
+- **Spoiled:** the MG996R arm pushes the token off the side of the belt into the **spoiled box**.
+- **Fresh / Eat soon:** the token stays on the belt and drops into the **good box** at the end.
+- **Not food / not sure / no answer:** nothing moves, and the token rides on to the end (check that box by hand).
+
+The **STOP** button on the box, the **STOP** button in the app and the **Esc** key all stop the belt at once. The belt also stops by itself if the app disconnects.
+
+### Parts
+ESP32 DevKit V1, L298N motor driver, 1 or 2 DC gear motors (BO / N20 / JGA25), MG996R servo + a flat paddle, battery pack, 2 buck converters (LM2596 / XL4015), a STOP push button (a START button is optional), an IR obstacle sensor (optional, FC-51), green/yellow/red LEDs with 220 Ω resistors, an active buzzer, and a 20x4 I2C LCD (optional).
+
+### Wiring
+
+| From | To | Notes |
+|---|---|---|
+| Battery + | L298N **12V** terminal and both buck converter IN+ | Pick the battery to match the motors: 2S Li-ion (7.4 V) for 6 V BO motors, 3S (11.1 V) or 12 V for 12 V motors. Add a switch and a fuse |
+| Battery − | L298N GND, both buck IN−, **ESP32 GND** | **All grounds must be joined** |
+| Buck 1 OUT (set to **5.0 V**) | ESP32 **VIN**, LCD VCC, IR sensor VCC | Logic supply |
+| Buck 2 OUT (set to **6.0 V**, 3 A or more) | MG996R red wire | The MG996R pulls up to 2.5 A when it pushes. Put a **1000 µF** capacitor across it |
+| MG996R brown wire | GND | |
+| MG996R orange (signal) | GPIO **13** | |
+| L298N ENA / IN1 / IN2 | GPIO **25** / **26** / **27** | Remove the ENA jumper. Motor 1 to OUT1/OUT2 |
+| L298N ENB / IN3 / IN4 | GPIO **32** / **14** / **33** | Second gear motor (if you use one) to OUT3/OUT4. Remove the ENB jumper |
+| STOP button | GPIO **15** and GND | Normally-open push button (internal pull-up is used). A latching mushroom e-stop works too |
+| START button (optional) | GPIO **5** and GND | |
+| IR sensor OUT | GPIO **34** | Only for sensor mode. Put it beside the belt, level with the camera |
+| Green / yellow / red LED | GPIO **18** / **19** / **23** (each through 220 Ω) | Fresh / eat soon / spoiled |
+| Buzzer + | GPIO **4** | Active buzzer |
+| LCD SDA / SCL | GPIO **21** / **22** | The address (0x27 or 0x3F) is found automatically |
+
+If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
+
+### Flash the ESP32
+1. Arduino IDE 2: add `https://espressif.github.io/arduino-esp32/package_esp32_index.json` under **File > Preferences > Additional boards manager URLs**, then install **esp32 by Espressif Systems** from Boards Manager.
+2. Library Manager: install **LiquidCrystal I2C** (by Frank de Brabander).
+3. Open `firmware/FreshBelt_ESP32/FreshBelt_ESP32.ino`, choose **ESP32 Dev Module** and your COM port, then **Upload**.
+4. Serial Monitor at 115200 baud: type `RUN`, `STOP`, `TSORT` (test the arm), or `R|1|spoiled|10|Test` to try it without the app.
+
+### Use it
+1. Mount the phone or laptop camera above the stop point, looking straight down, with even light.
+2. Open the app in **Chrome** (Android or laptop). On iPhone, use the **Bluefy** browser, because Safari has no Bluetooth.
+3. Under **Check food > Conveyor belt**, tap **Connect conveyor** and pick **FreshBelt**.
+4. Tap **Start belt** (it turns the camera on). The belt moves, stops, scans, sorts and moves on by itself.
+5. Under **Conveyor settings** you can set timer or IR-sensor stops, the move time, speed, the wait before scanning, the arm angles, and **Test arm** / **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them.
+
+Tip: teach the app with photos taken **on the belt, under the same camera and light**. That is the single biggest accuracy win.
+
+### Keeping tokens on the belt
+Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap on the spoiled side at the camera stop, and optional cleats one token apart. Run at 40–60 % speed. The firmware ramps the belt up and down gently.
 
 ## Put it on GitHub
 

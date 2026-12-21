@@ -80,7 +80,7 @@ function cleanScan(s) {
     label: str(s.label, 40),
     food: str(s.food, 40),
     confidence: num(s.confidence, 0, 1),
-    source: s.source === 'upload' ? 'upload' : 'camera',
+    source: ['upload', 'belt'].includes(s.source) ? s.source : 'camera',
     thumb,
   };
 }

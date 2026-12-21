@@ -99,6 +99,41 @@
         <button id="btnCheck" class="btn go big" disabled>Check freshness</button>
       </div>
     </div>
+    <div class="card belt" id="beltCard">
+      <div class="row between">
+        <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#orange"></use></svg>Conveyor belt (ESP32)</h2>
+        <span id="beltChip" class="chip-belt">Not connected</span>
+      </div>
+      <p id="beltStatus" class="belt-status">Connect to the ESP32 conveyor ("FreshBelt") over Bluetooth.</p>
+      <div class="row">
+        <button id="beltConnect" class="btn line">Connect conveyor</button>
+        <button id="beltRun" class="btn go" disabled>Start belt</button>
+        <button id="beltStop" class="btn stop" disabled>STOP</button>
+      </div>
+      <div id="beltStats" class="stats"></div>
+      <div id="beltLog" class="belt-log"></div>
+      <details class="tips">
+        <summary>Conveyor settings</summary>
+        <div class="belt-form">
+          <label>Stop at camera by
+            <select id="bMode"><option value="T">Timer (fixed spacing)</option><option value="S">IR sensor</option></select></label>
+          <label>Move time between stops (s)<input id="bRun" type="number" min="0.3" max="20" step="0.1" value="2.5"></label>
+          <label>Belt speed <output id="bSpeedOut">70%</output><input id="bSpeed" type="range" min="20" max="100" value="70"></label>
+          <label>Wait before scan (s)<input id="bSettle" type="number" min="0" max="3" step="0.1" value="0.5"></label>
+          <label>Show result for (s)<input id="bDwell" type="number" min="0.2" max="10" step="0.1" value="1.5"></label>
+          <label>Give up scanning after (s)<input id="bTimeout" type="number" min="2" max="60" step="1" value="10"></label>
+          <label class="check"><input id="bSort" type="checkbox" checked> Push spoiled food off the belt</label>
+          <label>Arm rest angle<input id="bRest" type="number" min="0" max="180" value="0"></label>
+          <label>Arm push angle<input id="bPush" type="number" min="0" max="180" value="90"></label>
+        </div>
+        <div class="row">
+          <button id="beltSave" class="btn go" disabled>Save to ESP32</button>
+          <button id="beltJog" class="btn line" disabled>Nudge belt</button>
+          <button id="beltTestArm" class="btn line" disabled>Test arm</button>
+        </div>
+        <p class="small muted">The belt stops by itself if the app disconnects. The STOP button on the box, the STOP button here, and the Esc key all stop it at once.</p>
+      </details>
+    </div>
     <div class="card">
       <div class="row between"><h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#grapes"></use></svg>Recent checks on this device</h2><span class="muted small" id="recentCount"></span></div>
       <div id="recent" class="recent"></div>
@@ -195,5 +230,6 @@
 <script src="js/knn.js"></script>
 <script src="js/data.js"></script>
 <script src="js/app.js"></script>
+<script src="js/belt.js"></script>
 </body>
 </html>

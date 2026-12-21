@@ -210,3 +210,26 @@ body { position: relative; }
 .conf tbody th { text-align: left; font-weight: 600; }
 .conf td.ok { background: #E3F4E8; font-weight: 700; }
 .conf td.bad { background: #FBE3E3; color: var(--spoiled); font-weight: 700; }
+
+/* conveyor panel */
+.belt-status { font-weight: 600; margin: 4px 0 12px; }
+.chip-belt { font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #EEE; color: var(--muted); }
+.chip-belt.on { background: var(--green-soft); color: var(--green); }
+.btn.stop { background: var(--spoiled); color: #fff; min-width: 110px; letter-spacing: .5px; }
+.btn.stop:hover:not(:disabled) { background: #B83232; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px; }
+.stat { background: #FAFBF6; border-radius: 12px; padding: 10px; text-align: center; border-top: 4px solid var(--line); }
+.stat b { display: block; font-size: 26px; line-height: 1.1; }
+.stat span { font-size: 13px; color: var(--muted); }
+.stat.fresh { border-color: var(--fresh); } .stat.soon { border-color: var(--soon); } .stat.spoiled { border-color: var(--spoiled); }
+@media (max-width: 560px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.belt-log { display: grid; gap: 6px; }
+.belt-row { display: grid; grid-template-columns: 3em auto 6em minmax(0, 1fr); gap: 10px; align-items: center; font-size: 14px; padding: 6px 8px; background: #FAFBF6; border-radius: 10px; }
+.belt-row .pill { justify-self: start; }
+@media (max-width: 560px) { .belt-row { grid-template-columns: 3em auto minmax(0, 1fr); } .belt-row span:last-child { grid-column: 1 / -1; } }
+.belt-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px 14px; margin: 10px 0 12px; }
+.belt-form label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+.belt-form label.check { display: flex; align-items: center; gap: 8px; }
+.belt-form input[type=checkbox] { width: 20px; height: 20px; min-height: 0; accent-color: var(--orange); }
+.belt-form input[type=range] { padding: 0; accent-color: var(--orange); }
+.belt-form output { font-weight: 400; color: var(--muted); }

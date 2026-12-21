@@ -204,23 +204,26 @@
   }
 
   // ---------- check mode ----------
-  async function check(logIt) {
+  async function check(logIt, extra) {
     const src = currentSource();
-    if (!src || !app.net || app.busy) return;
-    if (!app.samples.length) { showUntrained(); return; }
+    if (!src || !app.net) return null;
+    if (app.busy) { if (!extra || !extra.wait) return null; while (app.busy) await wait(50); }
+    if (!app.samples.length) { showUntrained(); return null; }
     app.busy = true;
+    let result = null;
     try {
       const views = await checkViews(src, !logIt);
       const c = views[0];
       const vec = await embedMany(views);
       const r = K.classify(vec, app.samples, app.labels);
+      result = r;
       showResult(r);
       if (logIt) { app.lastCanvas = c; renderFix(); }
       if (logIt && r) {
         if (src === $('video')) flash();
         await D.logScan({
           at: Date.now(), verdict: r.verdict, index: r.index, label: r.top.name, food: r.top.food,
-          confidence: Math.round(r.confidence * 100) / 100, source: src === $('video') ? 'camera' : 'upload',
+          confidence: Math.round(r.confidence * 100) / 100, source: (extra && extra.source) || (src === $('video') ? 'camera' : 'upload'),
           thumb: thumbOf(c, 64, 0.6),
         });
         renderRecent();
@@ -230,6 +233,7 @@
     } finally {
       app.busy = false;
     }
+    return result;
   }
 
   // "Wrong? It's actually…" adds the last checked photo to the right label (admin only).
@@ -594,6 +598,10 @@
     if (!app.samples.length) showUntrained();
   }
 
+  app.check = check;
+  app.cameraOn = () => Boolean(app.stream);
+  app.startCamera = startCamera;
+  app.toast = toast;
   window.FreshScanApp = app;
   start();
 })();
