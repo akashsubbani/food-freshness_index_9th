@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FreshScan – Food freshness index</title>
+<meta name="description" content="Check if food is fresh or spoiled with your phone, laptop or tablet camera. Teach it with your own photos.">
+<meta name="theme-color" content="#2E7D32">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="fonts/poppins.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="40" height="40">
+      <div><b>FreshScan</b><span>Food freshness index</span></div>
+    </div>
+    <span id="storeChip" class="chip">Starting…</span>
+  </div>
+  <div class="wrap hero">
+    <div class="hero-text">
+      <h1>Is it still fresh?</h1>
+      <p>Point your camera at fruit, vegetables, bread, dairy or meat and get a freshness index from 0 to 100.</p>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <svg><use href="img/food.svg#apple"></use></svg><svg><use href="img/food.svg#banana"></use></svg><svg><use href="img/food.svg#tomato"></use></svg>
+      <svg><use href="img/food.svg#bread"></use></svg><svg><use href="img/food.svg#broccoli"></use></svg><svg><use href="img/food.svg#fish"></use></svg>
+      <svg><use href="img/food.svg#cheese"></use></svg><svg><use href="img/food.svg#strawberry"></use></svg><svg><use href="img/food.svg#milk"></use></svg>
+    </div>
+  </div>
+</header>
+
+<div class="deco" aria-hidden="true">
+  <svg><use href="img/food.svg#banana"></use></svg>
+  <svg><use href="img/food.svg#apple"></use></svg>
+  <svg><use href="img/food.svg#broccoli"></use></svg>
+  <svg><use href="img/food.svg#bread"></use></svg>
+  <svg><use href="img/food.svg#strawberry"></use></svg>
+  <svg><use href="img/food.svg#carrot"></use></svg>
+  <svg><use href="img/food.svg#cheese"></use></svg>
+  <svg><use href="img/food.svg#orange"></use></svg>
+  <svg><use href="img/food.svg#grapes"></use></svg>
+  <svg><use href="img/food.svg#tomato"></use></svg>
+  <svg><use href="img/food.svg#fish"></use></svg>
+  <svg><use href="img/food.svg#egg"></use></svg>
+  <svg><use href="img/food.svg#milk"></use></svg>
+  <svg><use href="img/food.svg#leaf"></use></svg>
+</div>
+<nav class="wrap tabs" role="tablist">
+  <button id="tabCheck" class="tab on" role="tab" aria-selected="true">Check food</button>
+  <button id="tabTrain" class="tab" role="tab" aria-selected="false">Train (admin)</button>
+</nav>
+
+<div class="wrap">
+  <div id="modelBar" class="model-bar"><span id="modelMsg">Loading the AI model…</span><i><b id="modelFill"></b></i></div>
+</div>
+
+<!-- The camera card is moved between the two views. -->
+<section id="camCard" class="card cam-card">
+  <div class="cam" id="camBox">
+    <video id="video" playsinline muted></video>
+    <img id="photo" alt="Uploaded food photo" hidden>
+    <div id="camHint" class="cam-hint">Start the camera or upload a photo of the food</div>
+    <div id="flash" class="flash"></div>
+  </div>
+  <div class="row">
+    <button id="btnCam" class="btn line">Start camera</button>
+    <button id="btnSwitch" class="btn line" disabled>Switch camera</button>
+    <label class="btn line file">Upload photo<input id="fileOne" type="file" accept="image/*"></label>
+  </div>
+</section>
+
+<main class="wrap">
+  <!-- CHECK MODE -->
+  <section id="viewCheck" class="view">
+    <div class="grid2">
+      <div id="slotCheck"></div>
+      <div class="card result" id="resultCard">
+        <div class="row between">
+          <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#apple"></use></svg>Result</h2>
+          <label class="switch"><input id="live" type="checkbox"> <span>Live check</span></label>
+        </div>
+        <div id="resEmpty" class="empty">Point the camera at the food (or upload a photo) and tap <b>Check freshness</b>.</div>
+        <div id="resBody" hidden>
+          <div id="verdict" class="verdict">Fresh</div>
+          <div class="index-row"><span>Freshness index</span><b id="indexNum">–</b></div>
+          <div class="meter"><i id="indexFill"></i></div>
+          <p id="resLine" class="res-line"></p>
+          <div id="bars" class="bars"></div>
+          <div id="fix" class="fix" hidden>
+            <span class="small muted">Wrong? It's actually:</span>
+            <div id="fixPick" class="pick"></div>
+            <p id="fixMsg" class="small muted"></p>
+          </div>
+        </div>
+        <button id="btnCheck" class="btn go big" disabled>Check freshness</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between"><h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#grapes"></use></svg>Recent checks on this device</h2><span class="muted small" id="recentCount"></span></div>
+      <div id="recent" class="recent"></div>
+    </div>
+  </section>
+
+  <!-- TRAIN MODE -->
+  <section id="viewTrain" class="view" hidden>
+    <div id="lock" class="card lock" hidden>
+      <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#egg"></use></svg>Admin PIN</h2>
+      <p class="muted">Training is protected. Enter the admin PIN set in Vercel.</p>
+      <form id="pinForm" class="row">
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="Admin PIN">
+        <button class="btn go">Unlock</button>
+      </form>
+      <p id="pinMsg" class="bad small"></p>
+    </div>
+
+    <div id="trainBody">
+      <div class="grid2">
+        <div id="slotTrain"></div>
+        <div class="card">
+          <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#carrot"></use></svg>Teach with photos</h2>
+          <p class="muted small">Pick a label, then capture or upload photos of food that matches it.</p>
+          <div id="labelPick" class="pick"></div>
+          <div class="row">
+            <button id="btnCap" class="btn go" disabled>Capture</button>
+            <button id="btnBurst" class="btn go" disabled>Burst ×10</button>
+            <label class="btn line file">Upload photos<input id="fileMany" type="file" accept="image/*" multiple></label>
+          </div>
+          <p id="teachMsg" class="small muted"></p>
+          <details class="tips">
+            <summary>Tips for good results</summary>
+            <ul>
+              <li>Give each label 30 to 50 photos. More is better.</li>
+              <li>Change the angle, distance, lighting and background between photos.</li>
+              <li>Use the same kinds of food in every label, so it learns spoilage, not the food type.</li>
+              <li>Add a <b>Not food</b> label with photos of the empty table, hands and the room, so it doesn't guess when nothing is shown.</li>
+              <li>Use <b>Test accuracy</b> after training. Add photos to the labels it gets wrong.</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#bread"></use></svg>Labels and training photos</h2>
+          <div class="row"><button id="btnTest" class="btn line">Test accuracy</button></div>
+        </div>
+        <p id="testMsg" class="small"></p>
+        <div id="labels" class="labels"></div>
+        <form id="addLabel" class="add-label">
+          <input id="newName" placeholder="New label, e.g. Banana – spoiled" maxlength="40" aria-label="Label name" required>
+          <select id="newStatus" aria-label="What this label means">
+            <option value="fresh">Fresh</option>
+            <option value="soon">Eat soon</option>
+            <option value="spoiled">Spoiled</option>
+            <option value="other">Not food / other</option>
+          </select>
+          <input id="newFood" placeholder="Food (optional)" maxlength="40" aria-label="Food name">
+          <button class="btn go">Add label</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#milk"></use></svg>Scan history</h2>
+          <div class="row">
+            <button id="btnHist" class="btn line">Refresh</button>
+            <button id="btnClearHist" class="btn line danger">Clear</button>
+          </div>
+        </div>
+        <div id="hist" class="hist"></div>
+      </div>
+
+      <div class="card">
+        <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#cheese"></use></svg>Backup</h2>
+        <p class="muted small">Save the whole trained model (labels and photos) as a file, or load one back.</p>
+        <div class="row">
+          <button id="btnExport" class="btn line">Download backup</button>
+          <label class="btn line file">Load backup<input id="fileImport" type="file" accept="application/json,.json"></label>
+        </div>
+        <p id="backupMsg" class="small muted"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">FreshScan judges what the camera can see (colour, mould, texture). It can't smell or test for germs, so when in doubt, throw it out.</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/tf.min.js"></script>
+<script src="js/knn.js"></script>
+<script src="js/data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
