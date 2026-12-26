@@ -1,14 +1,17 @@
 /*
   FreshBelt: ESP32 conveyor for the FreshScan food freshness app.
 
-  The belt is driven by DC gear motor(s) through an L298N. It moves, stops
-  with the food under the camera, tells the app over Bluetooth (BLE) that an
-  item is waiting, the app scans it with the phone/laptop camera and sends the
-  result back. The ESP32 shows it (LEDs, buzzer, optional LCD). Spoiled food is
-  pushed off the side of the belt by the sorter servo into the SPOILED box;
-  good food stays on the belt and rides on into the GOOD box at the end.
-  Then the belt moves on to the next item.
+  Three stages along the belt:
+    1. SCAN   at the start: the belt stops with the food card under the camera,
+              tells the app over Bluetooth (BLE), and the app sends the result back.
+    2. SERVO  half way: if the card is SPOILED the servo arm closes across the belt
+              by itself, the card is pushed off into the tray underneath, and the arm
+              goes back to its default angle. For good food the arm never moves.
+    3. END    good cards ride past the open arm and fall into the box at the end.
 
+  The belt motor (60 RPM gear motor on an L298N) is automatic (stops for every scan
+  and moves on by itself) or manual (switched on and off by hand). The servo is
+  always automatic.
   STOP push button on the box stops the belt at once (any time). START button
   (optional) starts it again; the app's Start / Stop buttons do the same.
 
@@ -16,28 +19,40 @@
   Library: "LiquidCrystal I2C" by Frank de Brabander (only if you fit the LCD,
   but it must be installed to compile).
 
-  How the belt knows where to stop:
+  How the belt knows where a card is: there is no encoder, so it adds up motor
+  speed x time. All travel times (runMs, gateMs, clearMs) are "at 30 RPM" and are
+  rescaled by themselves when the speed changes.
+
+  How the belt knows where to stop (automatic motor):
     Timed mode  (MODE|T): run for runMs, stop, scan, repeat. Space items evenly.
     Sensor mode (MODE|S): run until the IR sensor at the camera sees an item.
 
   Bluetooth: Nordic UART Service, device name "FreshBelt". One command per line,
   fields separated by '|'.
     App -> ESP32
-      RUN                         start the belt (auto stop + scan cycle)
-      STOP                        stop everything
+      RUN                         start the belt (automatic: scan cycle, manual: motor on)
+      STOP                        stop everything (manual: motor off)
+      MOTOR|A  or  MOTOR|M        automatic or manual motor (stops the belt)
+      RPM|n                       belt motor speed, 15-60 RPM (30 is the safe speed)
       MODE|T  or  MODE|S          timed or sensor mode
-      CFG|runMs|speed|dwellMs|timeoutMs|settleMs   (speed 0-100 %)
+      CFG|runMs|rpm|dwellMs|timeoutMs|settleMs|gateMs|clearMs
+                                  gateMs = travel from camera to servo arm,
+                                  clearMs = how long the arm stays closed after that
       SORT|1  or  SORT|0          sorter servo on / off
-      SA|rest|push                sorter servo angles (0-180), e.g. SA|0|90
+      SA|start|stop               servo default and push angles (0-180), e.g. SA|0|90
       TSORT                       test the sorter arm once (belt must be stopped)
       R|n|verdict|index|label     result for item n (verdict fresh/soon/spoiled/other/unsure)
+                                  manual motor: use n = 0 for the card now under the camera
       JOG|ms                      move the belt for ms then stop (to position food)
       PING
     ESP32 -> App
-      HELLO|FreshBelt|1.0|mode|runMs|speed|dwellMs|timeoutMs|settleMs|sort|count|rest|push
-      STATE|moving / STATE|waiting|n / STATE|showing / STATE|stopped
+      HELLO|FreshBelt|2.0|mode|runMs|rpm|dwellMs|timeoutMs|settleMs|sort|count|start|stop|motor|gateMs|clearMs
+      STATE|moving / STATE|waiting|n / STATE|showing / STATE|manual / STATE|stopped
+      RPM|n, MOTOR|A or M         speed / motor mode changed
       AT|n                        item n is under the camera, please scan
-      DONE|n|verdict|bin          item n finished: bin "spoiled" = pushed off, "belt" = stays on
+      CARD|n|verdict|push         card n was scanned and is being followed (push 1 = will be pushed off)
+      GATE|1|n  or  GATE|0        servo arm closed for card n / back at its default angle
+      DONE|n|verdict|bin          card n passed the servo: bin "spoiled" = tray, "belt" = rides to the end
       BTN|stop  or  BTN|start     a button on the box was pressed
       PONG, ERR|message
   The same commands work from the Serial Monitor at 115200 baud.
@@ -76,19 +91,23 @@ const int PIN_SDA = 21, PIN_SCL = 22;   // optional 20x4 or 16x2 I2C LCD
 const bool MOTOR_REVERSED = false;      // flip if the belt runs the wrong way
 const int LCD_COLS = 20, LCD_ROWS = 4;  // set 16, 2 for a 16x2 LCD
 
-// Sorter: an arm beside the belt at the camera stop. It rests out of the way
-// and swings across the belt to push SPOILED food off the far side into the
-// spoiled box. Everything else stays on the belt and goes to the GOOD box at
-// the end. Angles can be changed from the app.
+// Sorter: an arm half way along the belt. It rests out of the way and closes across
+// the belt only for SPOILED food, which then falls into the tray underneath. Angles
+// can be changed from the app.
 const int DEF_SORT_REST = 0, DEF_SORT_PUSH = 90;
-const int SORT_HOLD_MS = 500;
-// "Eat soon" is still edible, so it stays on the belt. Set true to push it off too.
+const int SORT_TEST_HOLD_MS = 500;     // TSORT: how long the test push is held
+const int SERVO_STEP_DEG = 4, SERVO_STEP_MS = 10;   // arm speed (90 degrees in about 0.23 s)// "Eat soon" is still edible, so it stays on the belt. Set true to push it off too.
 const bool PUSH_EAT_SOON = false;
 const int SERVO_MIN_US = 500, SERVO_MAX_US = 2400;
 
 // ---------------- Defaults (changed from the app, saved in flash) ----------------
-const uint32_t DEF_RUN_MS = 2500;      // timed mode: how long the belt moves between stops
-const int DEF_SPEED = 70;              // % PWM
+const int MOTOR_MAX_RPM = 60;          // your gear motor's speed at full voltage
+const int SAFE_RPM = 30;               // default; faster than this and cards may slip
+const int MIN_RPM = 15;                // slower than this and the motor may stall
+// Travel times at SAFE_RPM (measure them on your belt, then set them in the app).
+const uint32_t DEF_RUN_MS = 3500;      // timed mode: how long the belt moves between scans
+const uint32_t DEF_GATE_MS = 2000;     // from the camera to the servo arm
+const uint32_t DEF_CLEAR_MS = 1000;    // arm stays closed this long after the card arrives
 const uint32_t DEF_DWELL_MS = 1500;    // how long the result is shown before moving on
 const uint32_t DEF_TIMEOUT_MS = 10000; // move on if the app sends no result
 const uint32_t DEF_SETTLE_MS = 500;    // wait after stopping so the camera image is sharp
@@ -96,7 +115,7 @@ const uint32_t SENSOR_STOP_DELAY_MS = 150;  // sensor mode: keep moving a bit to
 const uint32_t SENSOR_MAX_RUN_MS = 20000;   // sensor mode: stop if nothing arrives
 
 const char *BLE_NAME = "FreshBelt";
-const char *FW_VERSION = "1.0";
+const char *FW_VERSION = "2.0";
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // app writes here
@@ -115,20 +134,32 @@ portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 String rxBuffer;
 
 // ---------------- State ----------------
-enum Phase { STOPPED, MOVING, SETTLING, WAITING, SHOWING, JOGGING };
+enum Phase { STOPPED, MOVING, SETTLING, WAITING, SHOWING, JOGGING, MANUAL };
 Phase phase = STOPPED;
 uint32_t phaseAt = 0;           // millis() when the phase started
 bool sensorMode = false;
 bool sortOn = true;
 int sortRest, sortPush;
+bool autoMotor = true;          // false = the motor is switched on and off by hand
 int servoNow = 90;
-uint32_t runMs, dwellMs, timeoutMs, settleMs;
-int speedPct;
+uint32_t runMs, dwellMs, timeoutMs, settleMs, gateMs, clearMs;
+int rpm;
 uint32_t itemNo = 0;            // items scanned since power on
 uint32_t jogMs = 0;
 bool sensorArmed = true;        // sensor mode: wait for the last item to clear first
 uint32_t irLowSince = 0;
 int counts[3] = {0, 0, 0};      // fresh, soon, spoiled since power on
+
+// Cards between the camera and the servo arm, oldest first.
+struct Card { uint32_t n; String verdict; bool push; uint32_t from; };
+const int MAX_CARDS = 16;
+Card cards[MAX_CARDS];
+int cardN = 0;
+uint32_t odo = 0, odoAt = 0;    // belt travel: motor duty x ms (wraps safely)
+uint32_t stepFrom = 0;          // odo when this move started
+uint32_t gateCard = 0;          // card the arm is closed for, 0 = arm at rest
+bool armHold = false;           // after STOP: don't swing the arm out until the belt runs again
+uint32_t testAt = 0;            // TSORT running since, 0 = no test
 
 Preferences prefs;
 LiquidCrystal_I2C *lcd = nullptr;
@@ -201,15 +232,27 @@ void motorDirection() {
   digitalWrite(PIN_IN1, a ? HIGH : LOW);  digitalWrite(PIN_IN2, a ? LOW : HIGH);
   digitalWrite(PIN_IN3, a ? HIGH : LOW);  digitalWrite(PIN_IN4, a ? LOW : HIGH);
 }
+int dutyFor(int r) { return constrain(r, 0, MOTOR_MAX_RPM) * 255 / MOTOR_MAX_RPM; }
+// Belt travel so far, and the travel that takes ms at SAFE_RPM.
+uint32_t travelNow() {
+  uint32_t now = millis();
+  odo += (uint32_t)motorDuty * (now - odoAt);
+  odoAt = now;
+  return odo;
+}
+uint32_t travelFor(uint32_t ms) { return ms * dutyFor(SAFE_RPM); }
+
 void motorDuty_(int d) {
+  travelNow();                  // count the travel at the old speed first
   motorDuty = constrain(d, 0, 255);
   pwmWrite(PIN_ENA, CH_ENA, motorDuty);
   pwmWrite(PIN_ENB, CH_ENB, motorDuty);
 }
 // Soft start: gear motors and belts slip less, battery sags less.
 void motorStart() {
+  armHold = false;
   motorDirection();
-  int target = map(constrain(speedPct, 0, 100), 0, 100, 0, 255);
+  int target = dutyFor(rpm);
   for (int d = motorDuty; d < target; d += 15) { motorDuty_(d); delay(12); }
   motorDuty_(target);
 }
@@ -232,34 +275,36 @@ void servoAngle(int a) {
   int us = map(constrain(a, 0, 180), 0, 180, SERVO_MIN_US, SERVO_MAX_US);
   pwmWrite(PIN_SERVO, CH_SERVO, (uint32_t)us * ((1UL << SERVO_BITS) - 1) / 20000UL);
 }
-void servoSweep(int target) {
-  target = constrain(target, 0, 180);
-  while (servoNow != target) {
-    servoNow += servoNow < target ? min(4, target - servoNow) : -min(4, servoNow - target);
-    servoAngle(servoNow);
-    delay(10);
-  }
+// The arm moves a few degrees at a time from loop(), so STOP always works at once.
+void updateServo() {
+  static uint32_t stepAt = 0;
+  if (testAt && servoNow == sortPush && millis() - testAt >= (uint32_t)SORT_TEST_HOLD_MS) testAt = 0;
+  bool out = gateCard || testAt;
+  if (out && armHold) return;
+  int target = out ? sortPush : sortRest;
+  if (servoNow == target) return;
+  if (testAt) testAt = millis();        // hold time starts when the arm gets there
+  if (millis() - stepAt < (uint32_t)SERVO_STEP_MS) return;
+  stepAt = millis();
+  servoNow += constrain(target - servoNow, -SERVO_STEP_DEG, SERVO_STEP_DEG);
+  servoAngle(servoNow);
 }
-// Push the food off the belt, then return to rest. Returns early if STOP is pressed.
-bool stopPressed();
-void pushOff() {
-  servoSweep(sortPush);
-  uint32_t t = millis();
-  while (millis() - t < SORT_HOLD_MS) { if (stopPressed()) break; delay(5); }
-  servoSweep(sortRest);
-}
-
 // ---------------- LEDs / buzzer ----------------
 void lights(bool g, bool y, bool r) {
   digitalWrite(PIN_LED_GREEN, g); digitalWrite(PIN_LED_YELLOW, y); digitalWrite(PIN_LED_RED, r);
 }
+int beepsLeft = 0, beepMs = 0;      // on and off periods still to go
+uint32_t beepAt = 0;
 void beep(int times, int ms) {
-  for (int i = 0; i < times; i++) {
-    digitalWrite(PIN_BUZZER, HIGH); delay(ms); digitalWrite(PIN_BUZZER, LOW);
-    if (i < times - 1) delay(ms);
-  }
+  beepsLeft = times * 2 - 1; beepMs = ms; beepAt = millis();
+  digitalWrite(PIN_BUZZER, HIGH);
 }
-
+void updateBeep() {
+  if (!beepsLeft || millis() - beepAt < (uint32_t)beepMs) return;
+  beepAt = millis();
+  beepsLeft--;
+  digitalWrite(PIN_BUZZER, beepsLeft % 2 ? HIGH : LOW);
+}
 // ---------------- LCD (optional) ----------------
 uint8_t findLcd() {
   const uint8_t addrs[] = {0x27, 0x3F, 0x20, 0x38};
@@ -277,14 +322,18 @@ void lcdStatus(const String &line1, const String &line2) {
   lcdRow(0, String("FreshBelt ") + (phoneConnected ? "[app]" : "[--]"));
   lcdRow(1, line1);
   lcdRow(2, line2);
-  lcdRow(3, "F" + String(counts[0]) + " S" + String(counts[1]) + " X" + String(counts[2]) + (sensorMode ? " sensor" : " timed"));
+  lcdRow(3, "F" + String(counts[0]) + " S" + String(counts[1]) + " X" + String(counts[2]) + (!autoMotor ? " manual" : sensorMode ? " sensor" : " timed"));
 }
 
 // ---------------- Settings ----------------
 void loadSettings() {
   prefs.begin("freshbelt", false);
-  runMs = prefs.getUInt("run", DEF_RUN_MS);
-  speedPct = prefs.getInt("spd", DEF_SPEED);
+  // New names: version 1 saved these as % speed and time at that speed.
+  runMs = prefs.getUInt("run30", DEF_RUN_MS);
+  rpm = constrain(prefs.getInt("rpm", SAFE_RPM), MIN_RPM, MOTOR_MAX_RPM);
+  gateMs = prefs.getUInt("gate", DEF_GATE_MS);
+  clearMs = prefs.getUInt("clear", DEF_CLEAR_MS);
+  autoMotor = prefs.getBool("auto", true);
   dwellMs = prefs.getUInt("dwell", DEF_DWELL_MS);
   timeoutMs = prefs.getUInt("tout", DEF_TIMEOUT_MS);
   settleMs = prefs.getUInt("settle", DEF_SETTLE_MS);
@@ -294,21 +343,23 @@ void loadSettings() {
   sortPush = prefs.getInt("sPush", DEF_SORT_PUSH);
 }
 void saveSettings() {
-  prefs.putUInt("run", runMs); prefs.putInt("spd", speedPct); prefs.putUInt("dwell", dwellMs);
+  prefs.putUInt("run30", runMs); prefs.putInt("rpm", rpm); prefs.putUInt("dwell", dwellMs);
   prefs.putUInt("tout", timeoutMs); prefs.putUInt("settle", settleMs);
   prefs.putBool("sensor", sensorMode); prefs.putBool("sort", sortOn);
   prefs.putInt("sRest", sortRest); prefs.putInt("sPush", sortPush);
+  prefs.putUInt("gate", gateMs); prefs.putUInt("clear", clearMs); prefs.putBool("auto", autoMotor);
 }
 void sendHello() {
-  notify(String("HELLO|FreshBelt|") + FW_VERSION + "|" + (sensorMode ? "S" : "T") + "|" + runMs + "|" + speedPct + "|" +
+  notify(String("HELLO|FreshBelt|") + FW_VERSION + "|" + (sensorMode ? "S" : "T") + "|" + runMs + "|" + rpm + "|" +
          dwellMs + "|" + timeoutMs + "|" + settleMs + "|" + (sortOn ? 1 : 0) + "|" + itemNo + "|" +
-         sortRest + "|" + sortPush);
+         sortRest + "|" + sortPush + "|" + (autoMotor ? "A" : "M") + "|" + gateMs + "|" + clearMs);
 }
 void sendState() {
   switch (phase) {
     case MOVING: case JOGGING: notify("STATE|moving"); break;
     case SETTLING: case WAITING: notify("STATE|waiting|" + String(itemNo)); break;
     case SHOWING: notify("STATE|showing"); break;
+    case MANUAL: notify("STATE|manual"); break;
     default: notify("STATE|stopped");
   }
 }
@@ -318,10 +369,20 @@ void startMoving() {
   lights(false, false, false);
   sensorArmed = digitalRead(PIN_IR) == HIGH;   // if an item is still in front, wait for it to leave
   irLowSince = 0;
+  stepFrom = travelNow();
   motorStart();
   setPhase(MOVING);
   sendState();
   lcdStatus("Moving...", "");
+}
+
+// RUN command or START button.
+void runBelt() {
+  if (autoMotor) { startMoving(); return; }
+  motorStart();
+  setPhase(MANUAL);
+  sendState();
+  lcdStatus("Motor on", String(rpm) + " RPM");
 }
 
 void arrived() {
@@ -332,30 +393,50 @@ void arrived() {
   lcdStatus("Item " + String(itemNo), "Scanning...");
 }
 
+void stopAll(const char *why);
+
+// Card itemNo has its result: show it and follow the card to the servo arm.
 void finishItem(const String &verdict, int index, const String &label) {
+  if (cardN >= MAX_CARDS) { stopAll("Too many cards"); notify("ERR|Too many cards before the servo"); return; }
   String v = verdict;
-  if (v == "fresh") { lights(true, false, false); counts[0]++; beep(1, 80); }
-  else if (v == "soon") { lights(false, true, false); counts[1]++; beep(2, 80); }
-  else if (v == "spoiled") { lights(false, false, true); counts[2]++; beep(3, 120); }
+  if (v == "fresh") { lights(true, false, false); beep(1, 80); }
+  else if (v == "soon") { lights(false, true, false); beep(2, 80); }
+  else if (v == "spoiled") { lights(false, false, true); beep(3, 120); }
   else lights(false, true, true);   // other / unsure / timeout
   String l2 = clean(label, LCD_COLS);
   String l1 = v == "fresh" ? "FRESH" : v == "soon" ? "EAT SOON" : v == "spoiled" ? "SPOILED" : v == "timeout" ? "No answer" : "Not sure";
   if (index >= 0) l1 += " " + String(index) + "/100";
   lcdStatus(l1, l2);
   bool push = sortOn && (v == "spoiled" || (v == "soon" && PUSH_EAT_SOON));
-  notify("DONE|" + String(itemNo) + "|" + v + "|" + (push ? "spoiled" : "belt"));
-  setPhase(SHOWING);
-  sendState();
-  if (push) {
-    lcdRow(2, "-> SPOILED box");
-    pushOff();
-    if (phase == STOPPED) return;   // STOP pressed while sorting
-    phaseAt = millis();             // show the result for dwellMs after the push
-  }
+  cards[cardN].n = itemNo; cards[cardN].verdict = v; cards[cardN].push = push; cards[cardN].from = travelNow();
+  cardN++;
+  armHold = false;
+  notify("CARD|" + String(itemNo) + "|" + v + "|" + (push ? "1" : "0"));
+  if (push) lcdRow(2, "-> SPOILED tray");
+  if (autoMotor) { setPhase(SHOWING); sendState(); }   // manual: the motor is left alone
 }
 
+// Follow the cards. The arm closes as soon as a spoiled card is the next one to
+// reach it, opens once that card is in the tray, and stays open for everything else.
+void updateCards() {
+  uint32_t now = travelNow();
+  while (cardN && now - cards[0].from >= travelFor(gateMs + clearMs)) {
+    String v = cards[0].verdict;
+    if (v == "fresh") counts[0]++; else if (v == "soon") counts[1]++; else if (v == "spoiled") counts[2]++;
+    notify("DONE|" + String(cards[0].n) + "|" + v + "|" + (cards[0].push ? "spoiled" : "belt"));
+    for (int i = 1; i < cardN; i++) cards[i - 1] = cards[i];
+    cardN--;
+  }
+  bool want = cardN && cards[0].push;
+  if (gateCard && !(want && cards[0].n == gateCard)) { gateCard = 0; notify("GATE|0"); }
+  else if (!gateCard && want && !armHold && !testAt && servoNow == sortRest) {   // always back to default between pushes
+    gateCard = cards[0].n;
+    notify("GATE|1|" + String(gateCard));
+  }
+}
 void stopAll(const char *why) {
   motorStop();
+  armHold = true; testAt = 0;
   setPhase(STOPPED);
   lights(false, false, false);
   sendState();
@@ -367,7 +448,7 @@ void updateBelt() {
   switch (phase) {
     case MOVING:
       if (!sensorMode) {
-        if (t >= runMs) arrived();
+        if (travelNow() - stepFrom >= travelFor(runMs)) arrived();
       } else {
         bool seen = digitalRead(PIN_IR) == LOW;
         if (!seen) { sensorArmed = true; irLowSince = 0; }
@@ -375,7 +456,7 @@ void updateBelt() {
           if (!irLowSince) irLowSince = millis();
           if (millis() - irLowSince >= SENSOR_STOP_DELAY_MS) arrived();
         }
-        if (phase == MOVING && t >= SENSOR_MAX_RUN_MS) { stopAll("No item seen"); notify("ERR|No item reached the sensor"); }
+        if (phase == MOVING && !cardN && t >= SENSOR_MAX_RUN_MS) { stopAll("No item seen"); notify("ERR|No item reached the sensor"); }
       }
       break;
     case SETTLING:
@@ -395,13 +476,15 @@ void updateBelt() {
 }
 
 // ---------------- Buttons ----------------
-// STOP is checked in every loop and during sorting, so the belt halts within a few ms.
+// STOP is checked in every loop, and nothing there blocks while the belt runs.
 bool stopPressed() {
   static uint32_t lowSince = 0;
   if (digitalRead(PIN_BTN_STOP) == LOW) {
     if (!lowSince) lowSince = millis();
+    if (millis() - lowSince >= 20 && testAt) { testAt = 0; armHold = true; }
     if (millis() - lowSince >= 20 && phase != STOPPED) {
       motorStop();
+      armHold = true;
       phase = STOPPED; phaseAt = millis();
       lights(false, false, true);
       beep(1, 300);
@@ -419,7 +502,7 @@ void checkStartButton() {
   bool now = digitalRead(PIN_BTN_START);
   if (was == HIGH && now == LOW && millis() - lastAt > 300 && digitalRead(PIN_BTN_STOP) == HIGH) {
     lastAt = millis();
-    if (phase == STOPPED) { notify("BTN|start"); startMoving(); }
+    if (phase == STOPPED) { notify("BTN|start"); runBelt(); }
   }
   was = now;
 }
@@ -429,8 +512,8 @@ void handleLine(String line) {
   line.trim();
   if (!line.length()) return;
   Serial.println("<- " + line);
-  String f[6];
-  int n = splitFields(line, f, 6);
+  String f[8];
+  int n = splitFields(line, f, 8);
   String cmd = f[0];
   cmd.toUpperCase();
 
@@ -438,9 +521,20 @@ void handleLine(String line) {
   else if (cmd == "HELLO" || cmd == "?") { sendHello(); sendState(); }
   else if (cmd == "RUN") {
     if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
-    if (phase == STOPPED || phase == JOGGING) startMoving(); else sendState();
+    if (phase == STOPPED || phase == JOGGING) runBelt(); else sendState();
   }
   else if (cmd == "STOP") { stopAll("by app"); }
+  else if (cmd == "MOTOR" && n >= 2) {
+    bool a = f[1].startsWith("A") || f[1].startsWith("a");
+    if (a != autoMotor) { stopAll("Mode changed"); autoMotor = a; saveSettings(); }
+    notify(String("MOTOR|") + (autoMotor ? "A" : "M"));
+  }
+  else if (cmd == "RPM" && n >= 2) {
+    rpm = constrain(f[1].toInt(), MIN_RPM, MOTOR_MAX_RPM);
+    saveSettings();
+    if (motorDuty) motorStart();   // new speed straight away
+    notify("RPM|" + String(rpm));
+  }
   else if (cmd == "MODE" && n >= 2) {
     sensorMode = f[1].startsWith("S") || f[1].startsWith("s");
     saveSettings(); sendHello();
@@ -448,24 +542,35 @@ void handleLine(String line) {
   else if (cmd == "SORT" && n >= 2) { sortOn = f[1].toInt() == 1; saveSettings(); sendHello(); }
   else if (cmd == "SA" && n >= 3) {
     sortRest = constrain(f[1].toInt(), 0, 180); sortPush = constrain(f[2].toInt(), 0, 180);
-    saveSettings(); sendHello(); servoSweep(sortRest);
+    saveSettings(); sendHello();   // updateServo() moves the arm there
   }
   else if (cmd == "TSORT") {   // test the arm once
     if (phase != STOPPED) { notify("ERR|Stop the belt first"); return; }
-    pushOff();
+    if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
+    if (gateCard) { notify("ERR|A spoiled card is waiting. Start the belt first"); return; }
+    armHold = false;
+    testAt = millis();
   }
-  else if (cmd == "CFG" && n >= 6) {
+  else if (cmd == "CFG" && n >= 8) {
     runMs = constrain(f[1].toInt(), 300, 20000);
-    speedPct = constrain(f[2].toInt(), 20, 100);
+    rpm = constrain(f[2].toInt(), MIN_RPM, MOTOR_MAX_RPM);
     dwellMs = constrain(f[3].toInt(), 200, 10000);
     timeoutMs = constrain(f[4].toInt(), 2000, 60000);
     settleMs = constrain(f[5].toInt(), 0, 3000);
+    gateMs = constrain(f[6].toInt(), 200, 20000);
+    clearMs = constrain(f[7].toInt(), 200, 5000);
     saveSettings(); sendHello();
-    if (phase == MOVING) motorStart();   // new speed straight away
+    if (motorDuty) motorStart();   // new speed straight away
   }
   else if (cmd == "R" && n >= 3) {
-    if (phase != WAITING && phase != SETTLING) { notify("ERR|Not waiting for a result"); return; }
-    if ((uint32_t)f[1].toInt() != itemNo) { notify("ERR|Result for another item"); return; }
+    if (autoMotor) {
+      if (phase != WAITING && phase != SETTLING) { notify("ERR|Not waiting for a result"); return; }
+      if ((uint32_t)f[1].toInt() != itemNo) { notify("ERR|Result for another item"); return; }
+    } else {
+      if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
+      // Checked again before the belt moved = same card, so replace its result.
+      if (cardN && cards[cardN - 1].from == travelNow()) cardN--; else itemNo++;
+    }
     String v = f[2]; v.toLowerCase();
     int idx = n >= 4 && f[3].length() ? constrain(f[3].toInt(), 0, 100) : -1;
     finishItem(v, idx, n >= 5 ? f[4] : "");
@@ -514,6 +619,7 @@ class RxCallbacks : public BLECharacteristicCallbacks {
 };
 void setupBle() {
   BLEDevice::init(BLE_NAME);
+  BLEDevice::setMTU(247);   // allow messages longer than 20 bytes (HELLO)
   server = BLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks());
   BLEService *svc = server->createService(NUS_SERVICE);
@@ -602,5 +708,8 @@ void loop() {
   stopPressed();
   checkStartButton();
   updateBelt();
+  updateCards();
+  updateServo();
+  updateBeep();
   delay(5);
 }

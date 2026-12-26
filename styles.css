@@ -233,3 +233,60 @@ body { position: relative; }
 .belt-form input[type=checkbox] { width: 20px; height: 20px; min-height: 0; accent-color: var(--orange); }
 .belt-form input[type=range] { padding: 0; accent-color: var(--orange); }
 .belt-form output { font-weight: 400; color: var(--muted); }
+
+/* belt motor: mode + speed with the safe mark */
+.motor { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 24px; align-items: center; margin-top: 14px; }
+@media (max-width: 760px) { .motor { grid-template-columns: minmax(0, 1fr); } }
+.motor-mode { display: inline-flex; border: 2px solid var(--green); border-radius: 12px; overflow: hidden; justify-self: start; }
+.motor-mode button { min-height: 44px; padding: 8px 14px; border: 0; background: #fff; color: var(--green); font: inherit; font-weight: 700; cursor: pointer; }
+.motor-mode button.on { background: var(--green); color: #fff; }
+.motor-mode button:disabled { opacity: .55; cursor: not-allowed; }
+.motor-mode button:focus-visible { outline: 3px solid var(--orange); outline-offset: -3px; }
+.speed label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 14px; font-weight: 600; }
+.speed output { color: var(--green); }
+.speed output.fast { color: var(--spoiled); }
+.speed-track { position: relative; padding-bottom: 22px; }
+.speed-track input { width: 100%; margin: 0; padding: 0; border: 0; background: none; min-height: 32px; display: block; accent-color: var(--orange); }
+/* 30 RPM sits a third of the way along 15-60; the 16px thumb shifts it slightly. */
+.safe-mark { position: absolute; left: calc(33.333% + 2.7px); top: 24px; transform: translateX(-50%); padding-top: 10px; font-size: 12px; font-weight: 700; line-height: 1.4; color: var(--green); white-space: nowrap; pointer-events: none; }
+.safe-mark::before { content: ""; position: absolute; top: 0; left: 50%; width: 3px; height: 10px; margin-left: -1.5px; border-radius: 2px; background: var(--green); }
+.motor-hint { margin: 4px 0 0; }
+
+/* conveyor animation (positions match CAM_X / ARM_X / END_X in js/belt.js) */
+.scene { position: relative; height: 250px; margin: 14px 0 0; border-radius: 12px; background: var(--green-soft); overflow: hidden; font-size: 12px; font-weight: 600; }
+.sc-belt { position: absolute; left: 4%; width: 76%; top: 142px; height: 26px; border-radius: 13px; background: #3A443D; display: flex; justify-content: space-between; align-items: center; padding: 0 4px; z-index: 2; }
+.sc-top { position: absolute; left: 8px; right: 8px; top: 0; height: 6px; background: repeating-linear-gradient(90deg, #6C786F 0 12px, #2A322C 12px 24px); background-size: 24px 100%; }
+.roller { width: 16px; height: 16px; margin-top: 4px; border-radius: 50%; background: linear-gradient(90deg, #C6CEC8 50%, #8D9890 50%); }
+.sc-cam { position: absolute; left: 14%; top: 10px; transform: translateX(-50%); text-align: center; }
+.sc-cam i { display: block; width: 34px; height: 22px; margin: 2px auto 0; border-radius: 6px; background: var(--ink); position: relative; }
+.sc-cam i::after { content: ""; position: absolute; left: 11px; top: 16px; width: 12px; height: 10px; border-radius: 0 0 6px 6px; background: #6C786F; }
+.sc-cam span, .sc-servo span { display: block; white-space: nowrap; }
+.sc-cam { display: flex; flex-direction: column; }
+.scene.scanning .sc-cam::after { content: ""; position: absolute; left: 50%; top: 52px; width: 64px; height: 80px; margin-left: -32px; background: linear-gradient(rgba(245,124,0,.5), rgba(245,124,0,.08)); clip-path: polygon(42% 0, 58% 0, 100% 100%, 0 100%); }
+.sc-servo { position: absolute; left: 48%; top: 10px; transform: translateX(-50%); text-align: center; z-index: 3; }
+.sc-servo i { display: block; width: 30px; height: 24px; margin: 2px auto 0; border-radius: 5px; background: #2F6DB5; }
+.sc-servo b { position: absolute; left: 50%; top: 34px; width: 8px; height: 96px; margin-left: -4px; border-radius: 4px; background: var(--orange); transform-origin: 50% 6px; transform: rotate(-82deg); transition: transform .3s; }
+.sc-servo b.closed { transform: rotate(0deg); background: var(--spoiled); }
+.sc-bin { position: absolute; bottom: 8px; height: 44px; border: 3px solid; border-top: 0; border-radius: 0 0 10px 10px; background: #fff; display: grid; place-items: end center; padding-bottom: 6px; text-align: center; line-height: 1.2; z-index: 4; }
+.sc-bin.tray { left: 43%; width: 100px; margin-left: -50px; border-color: var(--spoiled); color: var(--spoiled); }
+.sc-bin.good { left: 88%; width: 84px; margin-left: -42px; border-color: var(--fresh); color: #1F7443; }
+.sc-card { position: absolute; top: 94px; left: 0; width: 48px; height: 48px; margin-left: -24px; border: 3px solid var(--other); border-radius: 8px; background: #fff center / cover; z-index: 3; }
+.sc-card.fresh { border-color: var(--fresh); } .sc-card.soon { border-color: var(--soon); } .sc-card.spoiled { border-color: var(--spoiled); }
+.sc-card.drop { animation: sc-drop .9s ease-in forwards; }
+@keyframes sc-drop { 60% { opacity: 1; } 100% { transform: translateY(108px) rotate(50deg) scale(.7); opacity: 0; } }
+.sc-pop { position: absolute; left: 76%; top: 74px; z-index: 6; padding: 12px 22px; border-radius: 16px; background: var(--other); color: #fff; font-size: 20px; font-weight: 800; text-align: center; white-space: nowrap; box-shadow: 0 8px 24px rgba(27,42,31,.3); transform: translate(-50%, -50%); animation: sc-pop 2.4s both; }
+.sc-pop small { display: block; font-size: 13px; font-weight: 600; }
+.sc-pop.fresh { background: #1F7443; } .sc-pop.soon { background: var(--soon); color: var(--soon-ink); } .sc-pop.spoiled { background: #B83232; }
+@keyframes sc-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.5); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+  20%, 85% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -65%) scale(.95); }
+}
+@media (max-width: 560px) {
+  .sc-pop { padding: 8px 10px; font-size: 14px; width: 134px; white-space: normal; }
+  .sc-pop small { font-size: 12px; }
+  .sc-bin.tray { width: 92px; margin-left: -46px; }
+  .sc-bin.good { width: 66px; margin-left: -33px; }
+}
+@media (prefers-reduced-motion: reduce) { .sc-pop, .sc-card.drop { animation: none; } }

@@ -110,6 +110,29 @@
         <button id="beltRun" class="btn go" disabled>Start belt</button>
         <button id="beltStop" class="btn stop" disabled>STOP</button>
       </div>
+      <div class="motor">
+        <div class="motor-mode" role="radiogroup" aria-label="Belt motor mode">
+          <button id="motorAuto" type="button" role="radio" aria-checked="true" class="on" disabled>Automatic</button>
+          <button id="motorManual" type="button" role="radio" aria-checked="false" disabled>Manual on/off</button>
+        </div>
+        <div class="speed">
+          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">30 RPM · safe speed</output></label>
+          <div class="speed-track">
+            <input id="bSpeed" type="range" min="15" max="60" step="1" value="30" disabled>
+            <span class="safe-mark">30 RPM safe</span>
+          </div>
+        </div>
+      </div>
+      <p id="motorHint" class="small muted motor-hint"></p>
+      <div id="scene" class="scene" role="img" aria-label="Conveyor: scan at the start, servo arm in the middle, spoiled tray below it, good box at the end">
+        <div class="sc-cam"><i></i><span>1. Scan</span></div>
+        <div class="sc-servo"><span id="scServoText">2. Servo</span><i></i><b id="scArm"></b></div>
+        <div id="scCards"></div>
+        <div class="sc-belt"><div id="scBelt" class="sc-top"></div><i class="roller"></i><i class="roller"></i><i class="roller"></i><i class="roller"></i></div>
+        <div class="sc-bin tray"><span>Spoiled tray</span></div>
+        <div class="sc-bin good"><span>Good box</span></div>
+        <div id="scPop" class="sc-pop" hidden></div>
+      </div>
       <div id="beltStats" class="stats"></div>
       <div id="beltLog" class="belt-log"></div>
       <details class="tips">
@@ -117,19 +140,20 @@
         <div class="belt-form">
           <label>Stop at camera by
             <select id="bMode"><option value="T">Timer (fixed spacing)</option><option value="S">IR sensor</option></select></label>
-          <label>Move time between stops (s)<input id="bRun" type="number" min="0.3" max="20" step="0.1" value="2.5"></label>
-          <label>Belt speed <output id="bSpeedOut">70%</output><input id="bSpeed" type="range" min="20" max="100" value="70"></label>
+          <label>Move time between scans (s, at 30 RPM)<input id="bRun" type="number" min="0.3" max="20" step="0.1" value="3.5"></label>
+          <label>Travel time, camera to servo (s, at 30 RPM)<input id="bGate" type="number" min="0.2" max="20" step="0.1" value="2.0"></label>
+          <label>Keep servo closed after card arrives (s, at 30 RPM)<input id="bClear" type="number" min="0.2" max="5" step="0.1" value="1.0"></label>
           <label>Wait before scan (s)<input id="bSettle" type="number" min="0" max="3" step="0.1" value="0.5"></label>
           <label>Show result for (s)<input id="bDwell" type="number" min="0.2" max="10" step="0.1" value="1.5"></label>
           <label>Give up scanning after (s)<input id="bTimeout" type="number" min="2" max="60" step="1" value="10"></label>
+          <label>Servo start angle (default position)<input id="bRest" type="number" min="0" max="180" value="0"></label>
+          <label>Servo stop angle (push position)<input id="bPush" type="number" min="0" max="180" value="90"></label>
           <label class="check"><input id="bSort" type="checkbox" checked> Push spoiled food off the belt</label>
-          <label>Arm rest angle<input id="bRest" type="number" min="0" max="180" value="0"></label>
-          <label>Arm push angle<input id="bPush" type="number" min="0" max="180" value="90"></label>
         </div>
         <div class="row">
           <button id="beltSave" class="btn go" disabled>Save to ESP32</button>
           <button id="beltJog" class="btn line" disabled>Nudge belt</button>
-          <button id="beltTestArm" class="btn line" disabled>Test arm</button>
+          <button id="beltTestArm" class="btn line" disabled>Test servo</button>
         </div>
         <p class="small muted">The belt stops by itself if the app disconnects. The STOP button on the box, the STOP button here, and the Esc key all stop it at once.</p>
       </details>

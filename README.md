@@ -9,7 +9,7 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 | `vendor/tf.min.js` | TensorFlow.js 4.22.0, runs the model in the browser |
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
-| `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, stop at the camera, Bluetooth, MG996R pusher arm, STOP button |
+| `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, scan, servo and end stages, Bluetooth, MG996R pusher arm, STOP button |
 | `tests/` | `npm test` runs 20 classifier and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
@@ -37,16 +37,19 @@ Everything runs on the device. No photo is sent to any AI service.
 
 ## Conveyor belt (ESP32 + Bluetooth)
 
-Food tokens (printed food photos on stiff tiles) ride a belt past the camera. The belt stops with each token under the camera, the app scans it, and the ESP32 acts on the answer:
+Food cards (printed food photos on stiff tiles) ride a belt in three stages:
 
-- **Spoiled:** the MG996R arm pushes the token off the side of the belt into the **spoiled box**.
-- **Fresh / Eat soon:** the token stays on the belt and drops into the **good box** at the end.
-- **Not food / not sure / no answer:** nothing moves, and the token rides on to the end (check that box by hand).
+1. **Scan:** the belt stops with the card under the camera at the start, and the app scans it.
+2. **Servo, half way along:** if the food is **spoiled**, the servo arm closes across the belt by itself, the card is pushed off into the **tray underneath**, and the arm goes back to its default angle. For anything else the arm doesn't move.
+3. **End:** **Fresh / Eat soon** cards ride on and fall into the **good box**. Cards that were not recognised also end up here, so check those by hand.
 
+The app shows all this live: the belt runs when the real one does, cards ride along it, and a "Good food" or "Spoiled food" message pops up after each scan and disappears again.
+
+**Belt motor:** *Automatic* stops for every scan and moves on by itself. *Manual* lets you switch the motor on and off; put a card under the camera and tap **Check freshness**, and the servo still reacts by itself. The motor is a 60 RPM gear motor, run at **30 RPM** by default. The slider goes from 15 to 60 RPM with 30 marked as the safe speed.
 The **STOP** button on the box, the **STOP** button in the app and the **Esc** key all stop the belt at once. The belt also stops by itself if the app disconnects.
 
 ### Parts
-ESP32 DevKit V1, L298N motor driver, 1 or 2 DC gear motors (BO / N20 / JGA25), MG996R servo + a flat paddle, battery pack, 2 buck converters (LM2596 / XL4015), a STOP push button (a START button is optional), an IR obstacle sensor (optional, FC-51), green/yellow/red LEDs with 220 Ω resistors, an active buzzer, and a 20x4 I2C LCD (optional).
+ESP32 DevKit V1, L298N motor driver, 1 or 2 DC gear motors, 60 RPM (for another speed change `MOTOR_MAX_RPM` in the sketch), MG996R servo + a flat paddle, battery pack, 2 buck converters (LM2596 / XL4015), a STOP push button (a START button is optional), an IR obstacle sensor (optional, FC-51), green/yellow/red LEDs with 220 Ω resistors, an active buzzer, and a 20x4 I2C LCD (optional).
 
 ### Wiring
 
@@ -80,12 +83,21 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 2. Open the app in **Chrome** (Android or laptop). On iPhone, use the **Bluefy** browser, because Safari has no Bluetooth.
 3. Under **Check food > Conveyor belt**, tap **Connect conveyor** and pick **FreshBelt**.
 4. Tap **Start belt** (it turns the camera on). The belt moves, stops, scans, sorts and moves on by itself.
-5. Under **Conveyor settings** you can set timer or IR-sensor stops, the move time, speed, the wait before scanning, the arm angles, and **Test arm** / **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them.
+5. Under **Conveyor settings** you can set timer or IR-sensor stops, the move time, the wait before scanning, the servo start and stop angles, and **Test servo** / **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them. Motor mode and speed are saved as soon as you change them.
+
+### Set the servo timing (do this once)
+There is no sensor at the servo, so the ESP32 works out where a card is from motor speed and time.
+1. Set the speed to 30 RPM and choose **Manual on/off**.
+2. Put a card under the camera, tap **Motor on**, and time how long it takes to reach the servo arm. Enter that as **Travel time, camera to servo**.
+3. **Keep servo closed after card arrives** must be long enough for the card to fall into the tray.
+4. Keep cards further apart than that closing time, so the arm is open again before the next good card arrives.
+
+All travel times are at 30 RPM and are rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
 
 Tip: teach the app with photos taken **on the belt, under the same camera and light**. That is the single biggest accuracy win.
 
 ### Keeping tokens on the belt
-Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap on the spoiled side at the camera stop, and optional cleats one token apart. Run at 40–60 % speed. The firmware ramps the belt up and down gently.
+Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap at the servo arm, above the spoiled tray, and optional cleats one token apart. Run at 30 RPM. The firmware ramps the belt up and down gently.
 
 ## Put it on GitHub
 

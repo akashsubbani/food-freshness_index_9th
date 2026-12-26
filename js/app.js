@@ -220,6 +220,8 @@
       showResult(r);
       if (logIt) { app.lastCanvas = c; renderFix(); }
       if (logIt && r) {
+        // Manual belt mode: a camera check also tells the conveyor what it saw.
+        if (src === $('video') && !(extra && extra.source === 'belt') && window.FreshBelt) window.FreshBelt.manualResult(r);
         if (src === $('video')) flash();
         await D.logScan({
           at: Date.now(), verdict: r.verdict, index: r.index, label: r.top.name, food: r.top.food,
