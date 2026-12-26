@@ -217,12 +217,6 @@ body { position: relative; }
 .chip-belt.on { background: var(--green-soft); color: var(--green); }
 .btn.stop { background: var(--spoiled); color: #fff; min-width: 110px; letter-spacing: .5px; }
 .btn.stop:hover:not(:disabled) { background: #B83232; }
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px; }
-.stat { background: #FAFBF6; border-radius: 12px; padding: 10px; text-align: center; border-top: 4px solid var(--line); }
-.stat b { display: block; font-size: 26px; line-height: 1.1; }
-.stat span { font-size: 13px; color: var(--muted); }
-.stat.fresh { border-color: var(--fresh); } .stat.soon { border-color: var(--soon); } .stat.spoiled { border-color: var(--spoiled); }
-@media (max-width: 560px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .belt-log { display: grid; gap: 6px; }
 .belt-row { display: grid; grid-template-columns: 3em auto 6em minmax(0, 1fr); gap: 10px; align-items: center; font-size: 14px; padding: 6px 8px; background: #FAFBF6; border-radius: 10px; }
 .belt-row .pill { justify-self: start; }
@@ -247,8 +241,8 @@ body { position: relative; }
 .speed output.fast { color: var(--spoiled); }
 .speed-track { position: relative; padding-bottom: 22px; }
 .speed-track input { width: 100%; margin: 0; padding: 0; border: 0; background: none; min-height: 32px; display: block; accent-color: var(--orange); }
-/* 30 RPM sits a third of the way along 15-60; the 16px thumb shifts it slightly. */
-.safe-mark { position: absolute; left: calc(33.333% + 2.7px); top: 24px; transform: translateX(-50%); padding-top: 10px; font-size: 12px; font-weight: 700; line-height: 1.4; color: var(--green); white-space: nowrap; pointer-events: none; }
+/* 40 RPM sits 55.6% of the way along 15-60; the 16px thumb shifts it slightly. */
+.safe-mark { position: absolute; left: calc(55.556% - 0.9px); top: 24px; transform: translateX(-50%); padding-top: 10px; font-size: 12px; font-weight: 700; line-height: 1.4; color: var(--green); white-space: nowrap; pointer-events: none; }
 .safe-mark::before { content: ""; position: absolute; top: 0; left: 50%; width: 3px; height: 10px; margin-left: -1.5px; border-radius: 2px; background: var(--green); }
 .motor-hint { margin: 4px 0 0; }
 
@@ -290,3 +284,37 @@ body { position: relative; }
   .sc-bin.good { width: 66px; margin-left: -33px; }
 }
 @media (prefers-reduced-motion: reduce) { .sc-pop, .sc-card.drop { animation: none; } }
+
+/* session summary */
+.session { margin: 14px 0 10px; }
+.session h3 { font-size: 16px; margin: 0; }
+.session p { margin: 2px 0 8px; }
+.session .btn { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+.ses-chart { display: grid; gap: 6px; font-size: 14px; }
+.ses-row { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: center; }
+.ses-row > div { display: flex; align-items: center; gap: 8px; border-left: 1px solid #C9CFBF; }
+.ses-row i { height: 14px; border-radius: 0 4px 4px 0; background: var(--other); transition: width .3s; flex: none; }
+.ses-row.fresh i { background: var(--fresh); } .ses-row.soon i { background: var(--soon); } .ses-row.spoiled i { background: var(--spoiled); }
+.ses-row span { white-space: nowrap; }
+
+.measure { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 14px 0 10px; }
+.measure p { margin: 2px 0 10px; }
+.chip-belt.demo { background: #FFF1E0; color: #A84300; }
+.sc-card svg { width: 100%; height: 100%; display: block; }
+.sc-card.spoiled svg { filter: sepia(.8) saturate(.7) brightness(.6); }
+
+/* laptop, conveyor in use: camera and result beside the belt */
+@media (min-width: 1000px) {
+  .belt-live .hero { display: none; }
+  .belt-live .top-in { padding-bottom: 26px; }
+  .belt-live main { max-width: 1360px; }
+  .belt-live #viewCheck { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 0 16px; align-items: start; }
+  .belt-live #viewCheck > .grid2 { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .belt-live #viewCheck > .card:last-child { grid-column: 1 / -1; }
+  .belt-live #viewCheck .cam { width: 220px; }
+  .belt-live #viewCheck .cam-hint { padding: 10px; font-size: 14px; }
+  .belt-live #viewCheck .cam-card .btn { padding: 6px 10px; font-size: 14px; flex: 1 1 auto; }
+  .belt-live #viewCheck .result .bars { display: none; }
+  .belt-live #viewCheck .verdict { font-size: 22px; padding: 8px; margin: 8px 0; }
+  .belt-live #viewCheck .empty { padding: 8px 0 0; }
+}

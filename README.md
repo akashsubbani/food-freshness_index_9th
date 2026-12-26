@@ -4,13 +4,13 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 
 | Part | What it does |
 |---|---|
-| `index.html`, `styles.css`, `js/` | **Frontend** (no build step). `js/knn.js` is the classifier, `js/data.js` saves data, `js/app.js` is the app |
+| `index.html`, `styles.css`, `js/` | **Frontend** (no build step). `js/knn.js` is the classifier, `js/data.js` saves data, `js/app.js` is the app, `js/belt.js` is the conveyor panel, `js/demo.js` is the pretend conveyor |
 | `model/` | MobileNet v2 image model, full size (alpha 1.0, 9 MB), from Google's Teachable Machine. Loads once, then the browser caches it |
 | `vendor/tf.min.js` | TensorFlow.js 4.22.0, runs the model in the browser |
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
 | `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, scan, servo and end stages, Bluetooth, MG996R pusher arm, STOP button |
-| `tests/` | `npm test` runs 20 classifier and API tests. `npm run dev` runs the whole site locally |
+| `tests/` | `npm test` runs 25 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
 
@@ -45,7 +45,7 @@ Food cards (printed food photos on stiff tiles) ride a belt in three stages:
 
 The app shows all this live: the belt runs when the real one does, cards ride along it, and a "Good food" or "Spoiled food" message pops up after each scan and disappears again.
 
-**Belt motor:** *Automatic* stops for every scan and moves on by itself. *Manual* lets you switch the motor on and off; put a card under the camera and tap **Check freshness**, and the servo still reacts by itself. The motor is a 60 RPM gear motor, run at **30 RPM** by default. The slider goes from 15 to 60 RPM with 30 marked as the safe speed.
+**Belt motor:** *Automatic* stops for every scan and moves on by itself. *Manual* lets you switch the motor on and off; put a card under the camera and tap **Check freshness**, and the servo still reacts by itself. The motor is a 60 RPM gear motor, run at **40 RPM** by default. The slider goes from 15 to 60 RPM with 40 marked as the safe speed.
 The **STOP** button on the box, the **STOP** button in the app and the **Esc** key all stop the belt at once. The belt also stops by itself if the app disconnects.
 
 ### Parts
@@ -83,21 +83,34 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 2. Open the app in **Chrome** (Android or laptop). On iPhone, use the **Bluefy** browser, because Safari has no Bluetooth.
 3. Under **Check food > Conveyor belt**, tap **Connect conveyor** and pick **FreshBelt**.
 4. Tap **Start belt** (it turns the camera on). The belt moves, stops, scans, sorts and moves on by itself.
-5. Under **Conveyor settings** you can set timer or IR-sensor stops, the move time, the wait before scanning, the servo start and stop angles, and **Test servo** / **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them. Motor mode and speed are saved as soon as you change them.
+5. Under **Conveyor settings** you can set timer or IR-sensor stops, the move time, the wait before scanning, the servo start and stop angles, and **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them. Motor mode and speed are saved as soon as you change them.
+
+### Good to know
+- **Try demo** runs the whole panel without an ESP32, using sample cards (or your camera, if it is on and the app is trained). Demo results have their own summary.
+- **Voice** (next to Live check) says the result after each scan.
+- **Session summary** counts the sorted cards. Download it as a CSV file or reset it. It is cleared when the page is reloaded.
+- **Empty belt:** the belt still stops, but if the scan says **Not food** it moves on at once and nothing is counted. This needs a **Not food** label taught with photos of the empty belt. To avoid the stop altogether, fit the IR sensor and choose **IR sensor**.
+- **STOP during a scan:** the same card is scanned again when you start the belt.
+
+### Hardware test
+Tests the gear motor and the servo without scanning. Take all cards off the belt and keep hands clear of the arm.
+- **In the app:** **Conveyor settings > Hardware test**. Test the **gear motor** forward or backward (10 seconds), the **servo** (start angle, stop angle, back), or **both** one after the other. **Stop test** or any STOP ends it.
+- **Without Bluetooth:** in the Serial Monitor (115200 baud, line ending **New Line**) type `TMOTOR|F|10000` or `TMOTOR|B|10000` (forward / backward, time in ms), or `TSORT` for the servo. `RPM|40` sets the speed, `SA|0|90` sets the servo angles and `STOP` stops everything.
+At 40 RPM the motor shaft should make about 6 to 7 turns in 10 seconds. If forward runs the belt the wrong way, swap the two motor wires or set `MOTOR_REVERSED = true`.
 
 ### Set the servo timing (do this once)
 There is no sensor at the servo, so the ESP32 works out where a card is from motor speed and time.
-1. Set the speed to 30 RPM and choose **Manual on/off**.
-2. Put a card under the camera, tap **Motor on**, and time how long it takes to reach the servo arm. Enter that as **Travel time, camera to servo**.
+1. Set the speed you will use (40 RPM is the safe speed). Under **Conveyor settings > Timing setup**, tap **Start timing setup**.
+2. Put a card under the camera and tap **Card leaves the camera** (the belt starts), then tap **Card is at the servo** when it gets there. The app saves the travel time.
 3. **Keep servo closed after card arrives** must be long enough for the card to fall into the tray.
 4. Keep cards further apart than that closing time, so the arm is open again before the next good card arrives.
 
-All travel times are at 30 RPM and are rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
+All travel times are given as if the belt ran at 30 RPM, and are rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
 
 Tip: teach the app with photos taken **on the belt, under the same camera and light**. That is the single biggest accuracy win.
 
 ### Keeping tokens on the belt
-Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap at the servo arm, above the spoiled tray, and optional cleats one token apart. Run at 30 RPM. The firmware ramps the belt up and down gently.
+Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap at the servo arm, above the spoiled tray, and optional cleats one token apart. Run at 40 RPM or slower. The firmware ramps the belt up and down gently.
 
 ## Put it on GitHub
 
@@ -117,7 +130,7 @@ The camera needs https, which Vercel gives you. On iPhone it works in Safari and
 ## Run locally
 
 ```
-npm test          # 20 tests
+npm test          # 25 tests
 npm run dev       # http://localhost:8080 with an in-memory database
 ```
 Camera access works on `localhost` too.

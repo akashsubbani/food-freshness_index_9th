@@ -81,7 +81,10 @@
       <div class="card result" id="resultCard">
         <div class="row between">
           <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#apple"></use></svg>Result</h2>
-          <label class="switch"><input id="live" type="checkbox"> <span>Live check</span></label>
+          <div class="row">
+            <label class="switch"><input id="voice" type="checkbox"> <span>Voice</span></label>
+            <label class="switch"><input id="live" type="checkbox"> <span>Live check</span></label>
+          </div>
         </div>
         <div id="resEmpty" class="empty">Point the camera at the food (or upload a photo) and tap <b>Check freshness</b>.</div>
         <div id="resBody" hidden>
@@ -107,8 +110,10 @@
       <p id="beltStatus" class="belt-status">Connect to the ESP32 conveyor ("FreshBelt") over Bluetooth.</p>
       <div class="row">
         <button id="beltConnect" class="btn line">Connect conveyor</button>
+        <button id="beltDemo" class="btn line">Try demo</button>
         <button id="beltRun" class="btn go" disabled>Start belt</button>
         <button id="beltStop" class="btn stop" disabled>STOP</button>
+        <button id="beltSample" class="btn line" hidden>Scan a sample card</button>
       </div>
       <div class="motor">
         <div class="motor-mode" role="radiogroup" aria-label="Belt motor mode">
@@ -116,10 +121,10 @@
           <button id="motorManual" type="button" role="radio" aria-checked="false" disabled>Manual on/off</button>
         </div>
         <div class="speed">
-          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">30 RPM · safe speed</output></label>
+          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">40 RPM · safe speed</output></label>
           <div class="speed-track">
-            <input id="bSpeed" type="range" min="15" max="60" step="1" value="30" disabled>
-            <span class="safe-mark">30 RPM safe</span>
+            <input id="bSpeed" type="range" min="15" max="60" step="1" value="40" disabled>
+            <span class="safe-mark">40 RPM safe</span>
           </div>
         </div>
       </div>
@@ -133,7 +138,14 @@
         <div class="sc-bin good"><span>Good box</span></div>
         <div id="scPop" class="sc-pop" hidden></div>
       </div>
-      <div id="beltStats" class="stats"></div>
+      <div class="session">
+        <div class="row between">
+          <h3>Session summary</h3>
+          <div class="row"><button id="sesCsv" class="btn line" disabled>Download CSV</button><button id="sesReset" class="btn line" disabled>Reset</button></div>
+        </div>
+        <p id="sesLine" class="small muted"></p>
+        <div id="sesChart" class="ses-chart"></div>
+      </div>
       <div id="beltLog" class="belt-log"></div>
       <details class="tips">
         <summary>Conveyor settings</summary>
@@ -153,7 +165,25 @@
         <div class="row">
           <button id="beltSave" class="btn go" disabled>Save to ESP32</button>
           <button id="beltJog" class="btn line" disabled>Nudge belt</button>
-          <button id="beltTestArm" class="btn line" disabled>Test servo</button>
+        </div>
+        <div class="measure">
+          <b>Hardware test</b>
+          <p id="motorTestMsg" class="small"></p>
+          <div class="row">
+            <button id="testFwd" class="btn line" disabled>Gear motor forward</button>
+            <button id="testBack" class="btn line" disabled>Gear motor backward</button>
+            <button id="beltTestArm" class="btn line" disabled>Servo</button>
+            <button id="testBoth" class="btn go" disabled>Test both</button>
+            <button id="testStop" class="btn stop" disabled>Stop test</button>
+          </div>
+        </div>
+        <div class="measure">
+          <b>Timing setup</b>
+          <p id="measureMsg" class="small"></p>
+          <div class="row">
+            <button id="measureGo" class="btn go" disabled>Start timing setup</button>
+            <button id="measureCancel" class="btn line" hidden>Cancel</button>
+          </div>
         </div>
         <p class="small muted">The belt stops by itself if the app disconnects. The STOP button on the box, the STOP button here, and the Esc key all stop it at once.</p>
       </details>
@@ -254,6 +284,7 @@
 <script src="js/knn.js"></script>
 <script src="js/data.js"></script>
 <script src="js/app.js"></script>
+<script src="js/demo.js"></script>
 <script src="js/belt.js"></script>
 </body>
 </html>

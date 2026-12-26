@@ -33,7 +33,7 @@
       RUN                         start the belt (automatic: scan cycle, manual: motor on)
       STOP                        stop everything (manual: motor off)
       MOTOR|A  or  MOTOR|M        automatic or manual motor (stops the belt)
-      RPM|n                       belt motor speed, 15-60 RPM (30 is the safe speed)
+      RPM|n                       belt motor speed, 15-60 RPM (40 is the safe speed)
       MODE|T  or  MODE|S          timed or sensor mode
       CFG|runMs|rpm|dwellMs|timeoutMs|settleMs|gateMs|clearMs
                                   gateMs = travel from camera to servo arm,
@@ -41,17 +41,21 @@
       SORT|1  or  SORT|0          sorter servo on / off
       SA|start|stop               servo default and push angles (0-180), e.g. SA|0|90
       TSORT                       test the sorter arm once (belt must be stopped)
+      TMOTOR|F|ms  or  TMOTOR|B|ms   motor test: turn forward / backward for ms, then stop
+                                  (belt must be stopped and empty; forgets cards on the belt)
       R|n|verdict|index|label     result for item n (verdict fresh/soon/spoiled/other/unsure)
                                   manual motor: use n = 0 for the card now under the camera
       JOG|ms                      move the belt for ms then stop (to position food)
       PING
     ESP32 -> App
-      HELLO|FreshBelt|2.0|mode|runMs|rpm|dwellMs|timeoutMs|settleMs|sort|count|start|stop|motor|gateMs|clearMs
+      HELLO|FreshBelt|2.2|mode|runMs|rpm|dwellMs|timeoutMs|settleMs|sort|count|start|stop|motor|gateMs|clearMs
       STATE|moving / STATE|waiting|n / STATE|showing / STATE|manual / STATE|stopped
+      STATE|testing|F or B        motor test running
       RPM|n, MOTOR|A or M         speed / motor mode changed
       AT|n                        item n is under the camera, please scan
       CARD|n|verdict|push         card n was scanned and is being followed (push 1 = will be pushed off)
-      GATE|1|n  or  GATE|0        servo arm closed for card n / back at its default angle
+      EMPTY|n                     no card there ("other"): not followed, number n is used again
+      GATE|1|n  or  GATE|0        servo arm closed for card n (0 = test) / going back to its default angle
       DONE|n|verdict|bin          card n passed the servo: bin "spoiled" = tray, "belt" = rides to the end
       BTN|stop  or  BTN|start     a button on the box was pressed
       PONG, ERR|message
@@ -102,9 +106,10 @@ const int SERVO_MIN_US = 500, SERVO_MAX_US = 2400;
 
 // ---------------- Defaults (changed from the app, saved in flash) ----------------
 const int MOTOR_MAX_RPM = 60;          // your gear motor's speed at full voltage
-const int SAFE_RPM = 30;               // default; faster than this and cards may slip
+const int SAFE_RPM = 40;               // default; faster than this and cards may slip
+const int REF_RPM = 30;                // travel times are given at this speed (don't change)
 const int MIN_RPM = 15;                // slower than this and the motor may stall
-// Travel times at SAFE_RPM (measure them on your belt, then set them in the app).
+// Travel times at REF_RPM (measure them on your belt, then set them in the app).
 const uint32_t DEF_RUN_MS = 3500;      // timed mode: how long the belt moves between scans
 const uint32_t DEF_GATE_MS = 2000;     // from the camera to the servo arm
 const uint32_t DEF_CLEAR_MS = 1000;    // arm stays closed this long after the card arrives
@@ -115,7 +120,7 @@ const uint32_t SENSOR_STOP_DELAY_MS = 150;  // sensor mode: keep moving a bit to
 const uint32_t SENSOR_MAX_RUN_MS = 20000;   // sensor mode: stop if nothing arrives
 
 const char *BLE_NAME = "FreshBelt";
-const char *FW_VERSION = "2.0";
+const char *FW_VERSION = "2.2";
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // app writes here
@@ -134,7 +139,7 @@ portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 String rxBuffer;
 
 // ---------------- State ----------------
-enum Phase { STOPPED, MOVING, SETTLING, WAITING, SHOWING, JOGGING, MANUAL };
+enum Phase { STOPPED, MOVING, SETTLING, WAITING, SHOWING, JOGGING, MANUAL, TESTING };
 Phase phase = STOPPED;
 uint32_t phaseAt = 0;           // millis() when the phase started
 bool sensorMode = false;
@@ -146,6 +151,8 @@ uint32_t runMs, dwellMs, timeoutMs, settleMs, gateMs, clearMs;
 int rpm;
 uint32_t itemNo = 0;            // items scanned since power on
 uint32_t jogMs = 0;
+uint32_t motorTestMs = 0;       // TMOTOR: how long and which way
+bool motorTestBack = false;
 bool sensorArmed = true;        // sensor mode: wait for the last item to clear first
 uint32_t irLowSince = 0;
 int counts[3] = {0, 0, 0};      // fresh, soon, spoiled since power on
@@ -159,6 +166,7 @@ uint32_t odo = 0, odoAt = 0;    // belt travel: motor duty x ms (wraps safely)
 uint32_t stepFrom = 0;          // odo when this move started
 uint32_t gateCard = 0;          // card the arm is closed for, 0 = arm at rest
 bool armHold = false;           // after STOP: don't swing the arm out until the belt runs again
+bool rescan = false;            // stopped before the card under the camera had a result
 uint32_t testAt = 0;            // TSORT running since, 0 = no test
 
 Preferences prefs;
@@ -228,19 +236,19 @@ void pwmWrite(int pin, int ch, uint32_t duty) {
 int motorDuty = 0;      // current 0-255
 
 void motorDirection() {
-  bool a = !MOTOR_REVERSED;
+  bool a = MOTOR_REVERSED == (phase == TESTING && motorTestBack);
   digitalWrite(PIN_IN1, a ? HIGH : LOW);  digitalWrite(PIN_IN2, a ? LOW : HIGH);
   digitalWrite(PIN_IN3, a ? HIGH : LOW);  digitalWrite(PIN_IN4, a ? LOW : HIGH);
 }
 int dutyFor(int r) { return constrain(r, 0, MOTOR_MAX_RPM) * 255 / MOTOR_MAX_RPM; }
-// Belt travel so far, and the travel that takes ms at SAFE_RPM.
+// Belt travel so far, and the travel that takes ms at REF_RPM.
 uint32_t travelNow() {
   uint32_t now = millis();
   odo += (uint32_t)motorDuty * (now - odoAt);
   odoAt = now;
   return odo;
 }
-uint32_t travelFor(uint32_t ms) { return ms * dutyFor(SAFE_RPM); }
+uint32_t travelFor(uint32_t ms) { return ms * dutyFor(REF_RPM); }
 
 void motorDuty_(int d) {
   travelNow();                  // count the travel at the old speed first
@@ -275,10 +283,11 @@ void servoAngle(int a) {
   int us = map(constrain(a, 0, 180), 0, 180, SERVO_MIN_US, SERVO_MAX_US);
   pwmWrite(PIN_SERVO, CH_SERVO, (uint32_t)us * ((1UL << SERVO_BITS) - 1) / 20000UL);
 }
+void endServoTest() { if (testAt) { testAt = 0; notify("GATE|0"); } }
 // The arm moves a few degrees at a time from loop(), so STOP always works at once.
 void updateServo() {
   static uint32_t stepAt = 0;
-  if (testAt && servoNow == sortPush && millis() - testAt >= (uint32_t)SORT_TEST_HOLD_MS) testAt = 0;
+  if (testAt && servoNow == sortPush && millis() - testAt >= (uint32_t)SORT_TEST_HOLD_MS) endServoTest();
   bool out = gateCard || testAt;
   if (out && armHold) return;
   int target = out ? sortPush : sortRest;
@@ -360,6 +369,7 @@ void sendState() {
     case SETTLING: case WAITING: notify("STATE|waiting|" + String(itemNo)); break;
     case SHOWING: notify("STATE|showing"); break;
     case MANUAL: notify("STATE|manual"); break;
+    case TESTING: notify(String("STATE|testing|") + (motorTestBack ? "B" : "F")); break;
     default: notify("STATE|stopped");
   }
 }
@@ -369,6 +379,7 @@ void startMoving() {
   lights(false, false, false);
   sensorArmed = digitalRead(PIN_IR) == HIGH;   // if an item is still in front, wait for it to leave
   irLowSince = 0;
+  rescan = false;
   stepFrom = travelNow();
   motorStart();
   setPhase(MOVING);
@@ -378,6 +389,14 @@ void startMoving() {
 
 // RUN command or START button.
 void runBelt() {
+  if (autoMotor && rescan) {   // scan the waiting card first, so none slips past unchecked
+    rescan = false;
+    setPhase(SETTLING);
+    lights(false, true, false);
+    sendState();
+    lcdStatus("Item " + String(itemNo), "Scanning again...");
+    return;
+  }
   if (autoMotor) { startMoving(); return; }
   motorStart();
   setPhase(MANUAL);
@@ -397,7 +416,14 @@ void stopAll(const char *why);
 
 // Card itemNo has its result: show it and follow the card to the servo arm.
 void finishItem(const String &verdict, int index, const String &label) {
-  if (cardN >= MAX_CARDS) { stopAll("Too many cards"); notify("ERR|Too many cards before the servo"); return; }
+  if (verdict == "other") {   // empty belt: don't follow it, don't wait
+    notify("EMPTY|" + String(itemNo));
+    itemNo--;
+    lights(false, false, false);
+    if (autoMotor) startMoving();
+    return;
+  }
+  if (cardN >= MAX_CARDS) { stopAll("Too many cards"); rescan = false; notify("ERR|Too many cards before the servo"); return; }
   String v = verdict;
   if (v == "fresh") { lights(true, false, false); beep(1, 80); }
   else if (v == "soon") { lights(false, true, false); beep(2, 80); }
@@ -436,7 +462,8 @@ void updateCards() {
 }
 void stopAll(const char *why) {
   motorStop();
-  armHold = true; testAt = 0;
+  armHold = true; endServoTest();
+  if (phase == SETTLING || phase == WAITING) rescan = true;
   setPhase(STOPPED);
   lights(false, false, false);
   sendState();
@@ -471,6 +498,9 @@ void updateBelt() {
     case JOGGING:
       if (t >= jogMs) { motorSoftStop(); setPhase(STOPPED); sendState(); }
       break;
+    case TESTING:
+      if (t >= motorTestMs) { motorSoftStop(); setPhase(STOPPED); sendState(); lcdStatus("Motor test done", ""); }
+      break;
     default: break;
   }
 }
@@ -481,10 +511,11 @@ bool stopPressed() {
   static uint32_t lowSince = 0;
   if (digitalRead(PIN_BTN_STOP) == LOW) {
     if (!lowSince) lowSince = millis();
-    if (millis() - lowSince >= 20 && testAt) { testAt = 0; armHold = true; }
+    if (millis() - lowSince >= 20 && testAt) { armHold = true; endServoTest(); }
     if (millis() - lowSince >= 20 && phase != STOPPED) {
       motorStop();
       armHold = true;
+      if (phase == SETTLING || phase == WAITING) rescan = true;
       phase = STOPPED; phaseAt = millis();
       lights(false, false, true);
       beep(1, 300);
@@ -526,7 +557,7 @@ void handleLine(String line) {
   else if (cmd == "STOP") { stopAll("by app"); }
   else if (cmd == "MOTOR" && n >= 2) {
     bool a = f[1].startsWith("A") || f[1].startsWith("a");
-    if (a != autoMotor) { stopAll("Mode changed"); autoMotor = a; saveSettings(); }
+    if (a != autoMotor) { stopAll("Mode changed"); rescan = false; autoMotor = a; saveSettings(); }
     notify(String("MOTOR|") + (autoMotor ? "A" : "M"));
   }
   else if (cmd == "RPM" && n >= 2) {
@@ -548,8 +579,22 @@ void handleLine(String line) {
     if (phase != STOPPED) { notify("ERR|Stop the belt first"); return; }
     if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
     if (gateCard) { notify("ERR|A spoiled card is waiting. Start the belt first"); return; }
+    if (testAt) return;
     armHold = false;
     testAt = millis();
+    notify("GATE|1|0");
+  }
+  else if (cmd == "TMOTOR") {   // turn the motor on its own, e.g. TMOTOR|F|10000
+    if (phase != STOPPED) { notify("ERR|Stop the belt first"); return; }
+    if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
+    if (testAt) { notify("ERR|Servo test running"); return; }
+    motorTestBack = n >= 2 && (f[1].startsWith("B") || f[1].startsWith("b"));
+    motorTestMs = n >= 3 ? constrain(f[2].toInt(), 500, 30000) : 10000;
+    cardN = 0; rescan = false;   // positions are lost when the belt runs backward
+    setPhase(TESTING);           // before motorStart(), which reads the direction from it
+    motorStart();
+    sendState();
+    lcdStatus("Motor test", String(motorTestBack ? "Backward " : "Forward ") + String(rpm) + " RPM");
   }
   else if (cmd == "CFG" && n >= 8) {
     runMs = constrain(f[1].toInt(), 300, 20000);
@@ -563,7 +608,9 @@ void handleLine(String line) {
     if (motorDuty) motorStart();   // new speed straight away
   }
   else if (cmd == "R" && n >= 3) {
+    if (phase == TESTING) { notify("ERR|Motor test running"); return; }
     if (autoMotor) {
+      if (phase == STOPPED && rescan) return;   // stopped meanwhile: it is scanned again on restart
       if (phase != WAITING && phase != SETTLING) { notify("ERR|Not waiting for a result"); return; }
       if ((uint32_t)f[1].toInt() != itemNo) { notify("ERR|Result for another item"); return; }
     } else {

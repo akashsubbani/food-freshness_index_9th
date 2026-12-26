@@ -41,6 +41,25 @@
     toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
   }
 
+  // ---------- voice ----------
+  const SAY = { fresh: 'Good food', soon: 'Eat soon', spoiled: 'Spoiled food', other: 'No food found', unsure: 'Not sure' };
+  const canSpeak = 'speechSynthesis' in window;
+  let voiceOn = canSpeak;
+  try { voiceOn = canSpeak && localStorage.getItem('fs_voice') !== '0'; } catch (e) { /* private mode */ }
+  function speak(text) {
+    if (!voiceOn) return;
+    speechSynthesis.cancel();   // don't queue up behind older results
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en';
+    speechSynthesis.speak(u);
+  }
+  const say = (verdict) => { if (SAY[verdict]) speak(SAY[verdict]); };
+  function setVoice(on) {
+    voiceOn = on;
+    try { localStorage.setItem('fs_voice', on ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (on) speak('Voice on'); else speechSynthesis.cancel();
+  }
+
   // ---------- model ----------
   async function loadNet() {
     const bar = $('modelFill');
@@ -219,7 +238,9 @@
       result = r;
       showResult(r);
       if (logIt) { app.lastCanvas = c; renderFix(); }
-      if (logIt && r) {
+      const emptyBelt = extra && extra.source === 'belt' && r && r.verdict === 'other';
+      if (logIt && r && !emptyBelt) {   // an empty belt isn't a check worth keeping
+        say(r.verdict);
         // Manual belt mode: a camera check also tells the conveyor what it saw.
         if (src === $('video') && !(extra && extra.source === 'belt') && window.FreshBelt) window.FreshBelt.manualResult(r);
         if (src === $('video')) flash();
@@ -450,6 +471,9 @@
         toast('Thanks! It learned from that photo.');
       } catch (er) { toast(er.message); }
     };
+    $('voice').checked = voiceOn;
+    $('voice').disabled = !canSpeak;
+    $('voice').onchange = (e) => setVoice(e.target.checked);
     $('live').onchange = (e) => setLive(e.target.checked);
 
     $('pinForm').onsubmit = async (e) => {
@@ -604,6 +628,7 @@
   app.cameraOn = () => Boolean(app.stream);
   app.startCamera = startCamera;
   app.toast = toast;
+  app.say = say;
   window.FreshScanApp = app;
   start();
 })();
