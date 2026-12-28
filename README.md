@@ -10,7 +10,7 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
 | `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, servo and end stages, Bluetooth, MG996R pusher arm, STOP button |
-| `tests/` | `npm test` runs 29 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
+| `tests/` | `npm test` runs 30 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
 
@@ -45,9 +45,11 @@ Food cards (printed food photos on stiff tiles) ride a belt in three stages:
 
 The app shows all this live: the belt runs when the real one does, cards ride along it, and a "Good food" or "Spoiled food" message pops up after each scan and disappears again.
 
-**Belt motor:** it starts by itself when **Check food** finds food (Fresh, Eat soon or Spoiled) and stops after the **conveyor rotation time**, 15 seconds by default. If a card has not passed the servo by then, the belt runs until it has. **Motor on** keeps the belt running until **Motor off**. The motor is a 60 RPM gear motor and runs at 60 RPM by default; the slider goes from 15 to 60. Nothing is ever scanned by itself.
+**Belt motor:** it starts by itself when **Check food** finds food (Fresh, Eat soon or Spoiled) and stops after the **conveyor rotation time**, 15 seconds by default. If a card has not passed the servo by then, the belt runs until it has. **Motor on** keeps the belt running until **Motor off**. The motor is a 60 RPM gear motor and runs at 60 RPM by default, which is the safe speed; the slider goes from 15 to 60. Nothing is ever scanned by itself.
 
-**Servo closed time** is how long the arm stays closed for spoiled food, 5 seconds by default. Both times are in the conveyor box and are saved to the ESP32 as soon as you change them.
+**Servo closed time** is how long the arm stays closed for spoiled food, 5 seconds by default. **Motor direction** (Forward or Backward) sets which way the belt turns after a check. Pick the one that carries cards from the camera to the servo. It can be changed while the motor is off, and take cards off the belt first.
+
+The direction and both times are in the conveyor box and are saved to the ESP32 as soon as you change them.
 
 The **STOP** button on the box, **Motor off** in the app and the **Esc** key all stop the belt at once. The belt also stops if the app disconnects.
 
@@ -72,7 +74,7 @@ ESP32 DevKit V1, L298N motor driver, 1 or 2 DC gear motors, 60 RPM (for another 
 | Buzzer + | GPIO **4** | Active buzzer |
 | LCD SDA / SCL | GPIO **21** / **22** | The address (0x27 or 0x3F) is found automatically |
 
-If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
+If the belt runs backwards, change **Motor direction** in the app.
 
 ### Flash the ESP32
 1. Arduino IDE 2: add `https://espressif.github.io/arduino-esp32/package_esp32_index.json` under **File > Preferences > Additional boards manager URLs**, then install **esp32 by Espressif Systems** from Boards Manager.
@@ -93,13 +95,13 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 - **Voice** (in the Result box) says the result after each scan.
 - **Session summary** counts the sorted cards. Download it as a CSV file or reset it. It is cleared when the page is reloaded.
 - **Checked the wrong picture?** Check again before the belt moves, and the new result replaces the old one. If the scan says **Not food**, nothing is sorted or counted.
-- **After updating:** the app and the sketch must match. This app needs sketch **3.2** or newer.
+- **After updating:** the app and the sketch must match. This app needs sketch **3.3** or newer.
 
 ### Hardware test
 Tests the gear motor and the servo without scanning. Take all cards off the belt and keep hands clear of the arm.
 - **In the app:** **Conveyor settings > Hardware test**. Test the **gear motor** forward or backward (10 seconds), the **servo** (start angle, stop angle, back), or **both** one after the other. **Stop test** or any STOP ends it.
 - **Without Bluetooth:** in the Serial Monitor (115200 baud, line ending **New Line**) type `TMOTOR|F|10000` or `TMOTOR|B|10000` (forward / backward, time in ms), or `TSORT` for the servo. `RPM|60` sets the speed, `SA|0|90` sets the servo angles and `STOP` stops everything.
-At 60 RPM the motor shaft should make about 10 turns in 10 seconds. If forward runs the belt the wrong way, swap the two motor wires or set `MOTOR_REVERSED = true`.
+At 60 RPM the motor shaft should make about 10 turns in 10 seconds. If forward runs the belt the wrong way, set **Motor direction** to Backward.
 
 ### Set the servo timing (do this once)
 There is no sensor at the servo, so the ESP32 works out where a card is from motor speed and time.
@@ -134,7 +136,7 @@ The camera needs https, which Vercel gives you. On iPhone it works in Safari and
 ## Run locally
 
 ```
-npm test          # 29 tests
+npm test          # 30 tests
 npm run dev       # http://localhost:8080 with an in-memory database
 ```
 Camera access works on `localhost` too.

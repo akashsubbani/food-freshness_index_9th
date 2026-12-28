@@ -10,7 +10,7 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, parseInt(v, 10) || 0));
 
   function create(emit) {
-    const cfg = { rpm: 60, sort: 1, rest: 0, push: 90, gateMs: 2000, clearMs: 8000, runMs: 15000 };
+    const cfg = { rpm: 60, sort: 1, rest: 0, push: 90, gateMs: 2000, clearMs: 8000, runMs: 15000, back: 0 };
     let phase = 'stopped';                      // stopped, on, moving (nudge), testing
     let now = 0, phaseAt = 0, travel = 0;       // travel is in ms at 30 RPM
     let itemNo = 0, jogMs = 0, testMs = 0, back = false;
@@ -19,7 +19,7 @@
 
     const state = () => emit('STATE|' + phase + (phase === 'testing' ? (back ? '|B' : '|F') : phase === 'on' ? '|' + (timed ? cfg.runMs : 0) : ''));
     const setPhase = (p) => { phase = p; phaseAt = now; state(); };
-    const hello = () => emit(['HELLO', 'FreshBelt', '3.2', cfg.rpm, cfg.sort, itemNo, cfg.rest, cfg.push, cfg.gateMs, cfg.clearMs, cfg.runMs].join('|'));
+    const hello = () => emit(['HELLO', 'FreshBelt', '3.3', cfg.rpm, cfg.sort, itemNo, cfg.rest, cfg.push, cfg.gateMs, cfg.clearMs, cfg.runMs, cfg.back].join('|'));
     const openArm = () => { armReadyAt = now + SWING_MS; emit('GATE|0'); };
 
     function step(dt) {
@@ -58,6 +58,7 @@
         case 'RUN': if (phase === 'stopped' || phase === 'moving') { timed = false; setPhase('on'); } else state(); break;
         case 'STOP': if (testEnd) { testEnd = 0; openArm(); } setPhase('stopped'); break;
         case 'RPM': cfg.rpm = clamp(f[1], 15, 60); emit('RPM|' + cfg.rpm); break;
+        case 'DIR': if (stopped()) { cfg.back = f[1] === 'B' ? 1 : 0; cards = []; hello(); } break;
         case 'SORT': cfg.sort = f[1] === '1' ? 1 : 0; hello(); break;
         case 'SA': cfg.rest = clamp(f[1], 0, 180); cfg.push = clamp(f[2], 0, 180); hello(); break;
         case 'CFG': cfg.gateMs = clamp(f[1], 200, 20000); cfg.clearMs = clamp(f[2], 200, 120000); if (f[3]) cfg.runMs = clamp(f[3], 1000, 120000); hello(); break;

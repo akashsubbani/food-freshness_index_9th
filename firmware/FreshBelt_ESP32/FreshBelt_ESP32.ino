@@ -30,7 +30,9 @@
     App -> ESP32
       RUN                         motor on until STOP
       STOP                        motor off, stop everything
-      RPM|n                       belt motor speed, 15-60 RPM
+      RPM|n                       belt motor speed, 15-60 RPM (60 is safe)
+      DIR|F  or  DIR|B            which way the motor turns the belt (belt must be stopped;
+                                  forgets cards on the belt). TMOTOR does not use it
       CFG|gateMs|clearMs|runMs    gateMs = travel from camera to servo arm,
                                   clearMs = how long the arm stays closed after that,
                                   runMs = how long the belt turns after a check (real time)
@@ -44,7 +46,7 @@
       JOG|ms                      move the belt for ms then stop (to position food)
       PING
     ESP32 -> App
-      HELLO|FreshBelt|3.2|rpm|sort|count|start|stop|gateMs|clearMs|runMs
+      HELLO|FreshBelt|3.3|rpm|sort|count|start|stop|gateMs|clearMs|runMs|dir (1 = backward)
       STATE|on|ms                 motor on for ms after a check, 0 = until STOP
       STATE|moving (nudge) / STATE|stopped
       STATE|testing|F or B        motor test running
@@ -112,7 +114,7 @@ const uint32_t DEF_CLEAR_MS = 8000;    // arm stays closed this long after the c
 const uint32_t DEF_RUN_MS = 15000;     // belt rotation time after a check (real time, any speed)
 
 const char *BLE_NAME = "FreshBelt";
-const char *FW_VERSION = "3.2";
+const char *FW_VERSION = "3.3";
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // app writes here
@@ -144,6 +146,7 @@ uint32_t jogMs = 0;
 bool timedRun = false;          // RUNNING was started by a check, so it stops by itself
 uint32_t motorTestMs = 0;       // TMOTOR: how long and which way
 bool motorTestBack = false;
+bool beltBack = false;          // DIR: the motor turns backward for checks, RUN and JOG
 int counts[3] = {0, 0, 0};      // fresh, soon, spoiled since power on
 
 // Cards between the camera and the servo arm, oldest first.
@@ -223,7 +226,7 @@ void pwmWrite(int pin, int ch, uint32_t duty) {
 int motorDuty = 0;      // current 0-255
 
 void motorDirection() {
-  bool a = MOTOR_REVERSED == (phase == TESTING && motorTestBack);
+  bool a = MOTOR_REVERSED == (phase == TESTING ? motorTestBack : beltBack);
   digitalWrite(PIN_IN1, a ? HIGH : LOW);  digitalWrite(PIN_IN2, a ? LOW : HIGH);
   digitalWrite(PIN_IN3, a ? HIGH : LOW);  digitalWrite(PIN_IN4, a ? LOW : HIGH);
 }
@@ -329,6 +332,7 @@ void loadSettings() {
   gateMs = prefs.getUInt("gate", DEF_GATE_MS);
   clearMs = prefs.getUInt("close", DEF_CLEAR_MS);
   runMs = prefs.getUInt("run", DEF_RUN_MS);
+  beltBack = prefs.getBool("back", false);
   sortOn = prefs.getBool("sort", true);
   sortRest = prefs.getInt("sRest", DEF_SORT_REST);
   sortPush = prefs.getInt("sPush", DEF_SORT_PUSH);
@@ -336,11 +340,11 @@ void loadSettings() {
 void saveSettings() {
   prefs.putInt("speed", rpm); prefs.putBool("sort", sortOn);
   prefs.putInt("sRest", sortRest); prefs.putInt("sPush", sortPush);
-  prefs.putUInt("gate", gateMs); prefs.putUInt("close", clearMs); prefs.putUInt("run", runMs);
+  prefs.putUInt("gate", gateMs); prefs.putUInt("close", clearMs); prefs.putUInt("run", runMs); prefs.putBool("back", beltBack);
 }
 void sendHello() {
   notify(String("HELLO|FreshBelt|") + FW_VERSION + "|" + rpm + "|" + (sortOn ? 1 : 0) + "|" + itemNo + "|" +
-         sortRest + "|" + sortPush + "|" + gateMs + "|" + clearMs + "|" + runMs);
+         sortRest + "|" + sortPush + "|" + gateMs + "|" + clearMs + "|" + runMs + "|" + (beltBack ? 1 : 0));
 }
 void sendState() {
   switch (phase) {
@@ -497,6 +501,12 @@ void handleLine(String line) {
     saveSettings();
     if (motorDuty) motorStart();   // new speed straight away
     notify("RPM|" + String(rpm));
+  }
+  else if (cmd == "DIR" && n >= 2) {
+    if (phase != STOPPED) { notify("ERR|Stop the belt first"); return; }
+    beltBack = f[1].startsWith("B") || f[1].startsWith("b");
+    cardN = 0;                   // cards would now ride the other way
+    saveSettings(); sendHello();
   }
   else if (cmd == "SORT" && n >= 2) { sortOn = f[1].toInt() == 1; saveSettings(); sendHello(); }
   else if (cmd == "SA" && n >= 3) {

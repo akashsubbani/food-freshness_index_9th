@@ -116,11 +116,12 @@
       </div>
       <div class="motor">
         <div class="speed">
-          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">60 RPM</output></label>
+          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">60 RPM · safe speed</output></label>
           <input id="bSpeed" type="range" min="15" max="60" step="1" value="60" disabled>
         </div>
         <div class="belt-form">
           <label>Conveyor rotation time (seconds)<input id="bRun" type="number" min="1" max="120" step="any" value="15" disabled></label>
+          <label>Motor direction<select id="bDir" disabled><option value="F">Forward</option><option value="B">Backward</option></select></label>
           <label>Servo closed time (seconds)<input id="bServo" type="number" min="1" max="120" step="any" value="5.0" disabled></label>
         </div>
       </div>

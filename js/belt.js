@@ -15,7 +15,7 @@
   const TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';  // ESP32 notifies
   const VERDICT_NAME = { fresh: 'Fresh', soon: 'Eat soon', spoiled: 'Spoiled', other: 'Not food', unsure: 'Not sure' };
 
-  const DEF_RPM = 60;    // default speed
+  const DEF_RPM = 60;    // default and safe speed
   const REF_RPM = 30;    // travel times are given at this speed
   // Scene positions in % of its width (match .scene in styles.css).
   const CAM_X = 14, ARM_X = 43, END_X = 84;
@@ -166,9 +166,10 @@
     const f = line.split('|');
     switch (f[0]) {
       case 'HELLO':
-        if (!(parseFloat(f[2]) >= 3.2)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch (3.2).'); break; }
+        if (!(parseFloat(f[2]) >= 3.3)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch (3.3).'); break; }
         belt.rpm = +f[3] || DEF_RPM;
-        belt.cfg = { sort: f[4] === '1', rest: +f[6], push: +f[7], gateMs: +f[8], clearMs: +f[9], runMs: +f[10] };
+        if (belt.cfg && belt.cfg.back !== (f[11] === '1')) forgetCards();   // the ESP32 forgets them too
+        belt.cfg = { sort: f[4] === '1', rest: +f[6], push: +f[7], gateMs: +f[8], clearMs: +f[9], runMs: +f[10], back: f[11] === '1' };
         if (f[5] === '0') forgetCards();   // the board has just been switched on
         fillForm();
         render();
@@ -361,7 +362,7 @@
 
   function showSpeed(rpm) {
     $('bSpeed').value = rpm;
-    $('bSpeedOut').textContent = rpm + ' RPM';
+    $('bSpeedOut').textContent = rpm + ' RPM' + (rpm === DEF_RPM ? ' · safe speed' : '');
     showHold(rpm);
   }
 
@@ -506,6 +507,7 @@
     $('beltChip').className = 'chip-belt ' + (demo ? 'demo' : c ? 'on' : '');
     $('beltChip').textContent = demo ? 'Demo, no ESP32' : c ? 'Connected' : 'Not connected';
     ['beltStop', 'beltSave', 'beltJog', 'bSpeed', 'bRun', 'bServo'].forEach((id) => { $(id).disabled = !c; });
+    $('bDir').disabled = !c || !belt.cfg || belt.state !== 'stopped' || measure.step > 0;
     $('beltRun').disabled = !c || belt.state !== 'stopped' || measure.step > 0;
     $('beltSample').disabled = belt.state === 'testing';
     showHold(belt.rpm);
@@ -525,6 +527,7 @@
     const c = belt.cfg;
     if (!c) return;
     $('bGate').value = (c.gateMs / 1000).toFixed(1);
+    $('bDir').value = c.back ? 'B' : 'F';
     $('bSort').checked = c.sort;
     if (Number.isFinite(c.rest)) $('bRest').value = c.rest;
     if (Number.isFinite(c.push)) $('bPush').value = c.push;
@@ -565,6 +568,7 @@
     $('beltSave').onclick = save;
     $('bSpeed').oninput = () => showSpeed(+$('bSpeed').value);
     $('bRun').onchange = $('bServo').onchange = (e) => { e.target.blur(); sendTimes(); };
+    $('bDir').onchange = () => send('DIR|' + $('bDir').value);
     $('bSpeed').onchange = () => send('RPM|' + $('bSpeed').value);
     // Escape on a laptop: emergency stop.
     addEventListener('keydown', (e) => {

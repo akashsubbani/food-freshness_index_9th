@@ -141,6 +141,12 @@ async function call(mod, method, url, body, headers) {
     b.say('R|other||'); assert(b.has('EMPTY|1')); b.say('R|soon|50|x'); assert(b.has('CARD|1|soon|0'));
     b.say('RUN'); b.run(100); b.say('R|fresh|90|x'); assert(b.has('CARD|2|fresh|0'));
   });
+  await t('motor direction: only changes while stopped, is remembered, forgets cards', () => {
+    const b = belt(), last = () => b.out.filter((l) => l.startsWith('HELLO')).pop();
+    b.say('R|spoiled|5|x'); b.say('DIR|B'); assert(b.has('ERR|Stop the belt first')); b.say('STOP'); b.say('DIR|B');
+    assert(last().endsWith('|15000|1')); b.say('RUN'); b.run(9000); assert(!b.out.some((l) => l.startsWith('DONE')));
+    b.say('STOP'); b.say('DIR|F'); assert(last().endsWith('|15000|0'));
+  });
   await t('motor test: turns, stops by itself, forgets cards', () => {
     const b = belt(); b.say('RUN'); b.say('R|spoiled|5|x'); b.say('TMOTOR|B|1000');
     assert(b.has('ERR|Stop the belt first')); b.say('STOP'); b.out.length = 0; b.say('TMOTOR|B|1000'); b.run(1100);
