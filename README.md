@@ -10,12 +10,12 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
 | `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, scan, servo and end stages, Bluetooth, MG996R pusher arm, STOP button |
-| `tests/` | `npm test` runs 25 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
+| `tests/` | `npm test` runs 27 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
 
 1. **Train (admin)**: pick a label (Fresh, Spoiled, Not food, or your own such as "Banana – eat soon"), then tap **Capture**, **Burst ×10** or **Upload photos**. Each photo goes through MobileNet in the browser and becomes a list of 1,280 numbers that describe what it looks like. Only those numbers and a small thumbnail are saved, not the full photo.
-2. **Check food**: point the camera or upload a photo, tap **Check freshness**. The app finds the most similar training photos and votes. Fresh counts as 100, Eat soon as 50 and Spoiled as 0, so the freshness index is the weighted average. 70 and up is Fresh, 40 to 69 is Eat soon, and below 40 is Spoiled. **Live check** keeps checking while the camera runs.
+2. **Check food**: tap **Turn on camera** or upload a photo, then tap **Check food**. The app finds the most similar training photos and votes. Fresh counts as 100, Eat soon as 50 and Spoiled as 0, so the freshness index is the weighted average. 70 and up is Fresh, 40 to 69 is Eat soon, and below 40 is Spoiled. Nothing is scanned until you tap the button (the running conveyor in automatic mode is the exception: it scans each card by itself).
 3. If the photo looks unlike anything it was taught, it says **Not sure** instead of guessing. Photos that match **Not food** (empty table, hands) get no index.
 4. **Test accuracy** leaves each training photo out in turn and checks whether the app still gets it right. A table shows which labels get mixed up (red cells), so you know where to add photos.
 
@@ -45,7 +45,7 @@ Food cards (printed food photos on stiff tiles) ride a belt in three stages:
 
 The app shows all this live: the belt runs when the real one does, cards ride along it, and a "Good food" or "Spoiled food" message pops up after each scan and disappears again.
 
-**Belt motor:** *Automatic* stops for every scan and moves on by itself. *Manual* lets you switch the motor on and off; put a card under the camera and tap **Check freshness**, and the servo still reacts by itself. The motor is a 60 RPM gear motor, run at **40 RPM** by default. The slider goes from 15 to 60 RPM with 40 marked as the safe speed.
+**Belt motor:** *Automatic* stops for every scan and moves on by itself. *Manual* lets you switch the motor on and off; put a card under the camera and tap **Check food**, and the servo still reacts by itself. In automatic mode this also works while the belt is stopped. The motor is a 60 RPM gear motor, run at **40 RPM** by default. The slider goes from 15 to 60 RPM with 40 marked as the safe speed.
 The **STOP** button on the box, the **STOP** button in the app and the **Esc** key all stop the belt at once. The belt also stops by itself if the app disconnects.
 
 ### Parts
@@ -87,7 +87,7 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 
 ### Good to know
 - **Try demo** runs the whole panel without an ESP32, using sample cards (or your camera, if it is on and the app is trained). Demo results have their own summary.
-- **Voice** (next to Live check) says the result after each scan.
+- **Voice** (in the Result box) says the result after each scan.
 - **Session summary** counts the sorted cards. Download it as a CSV file or reset it. It is cleared when the page is reloaded.
 - **Empty belt:** the belt still stops, but if the scan says **Not food** it moves on at once and nothing is counted. This needs a **Not food** label taught with photos of the empty belt. To avoid the stop altogether, fit the IR sensor and choose **IR sensor**.
 - **STOP during a scan:** the same card is scanned again when you start the belt.
@@ -102,8 +102,9 @@ At 40 RPM the motor shaft should make about 6 to 7 turns in 10 seconds. If forwa
 There is no sensor at the servo, so the ESP32 works out where a card is from motor speed and time.
 1. Set the speed you will use (40 RPM is the safe speed). Under **Conveyor settings > Timing setup**, tap **Start timing setup**.
 2. Put a card under the camera and tap **Card leaves the camera** (the belt starts), then tap **Card is at the servo** when it gets there. The app saves the travel time.
-3. **Keep servo closed after card arrives** must be long enough for the card to fall into the tray.
-4. Keep cards further apart than that closing time, so the arm is open again before the next good card arrives.
+3. The servo closes right after a spoiled scan and stays closed until the card is in the tray. In seconds of belt movement that is (travel time + keep closed time) x 30 / RPM, so it is longer at low speed and shorter at high speed. The app shows it under the speed slider. If the belt is stopped, the servo waits.
+4. **Keep servo closed after card arrives** must be long enough for the card to fall into the tray.
+5. Keep cards further apart than that closing time, so the arm is open again before the next good card arrives.
 
 All travel times are given as if the belt ran at 30 RPM, and are rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
 
@@ -130,7 +131,7 @@ The camera needs https, which Vercel gives you. On iPhone it works in Safari and
 ## Run locally
 
 ```
-npm test          # 25 tests
+npm test          # 27 tests
 npm run dev       # http://localhost:8080 with an in-memory database
 ```
 Camera access works on `localhost` too.

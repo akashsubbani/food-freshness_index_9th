@@ -37,7 +37,7 @@
     connected: false, state: 'stopped', cfg: null,
     stats: noStats(),
     log: [],
-    motor: 'A', rpm: SAFE_RPM,
+    motor: 'A', rpm: SAFE_RPM, fw: 0,
     travel: 0,        // how far the belt has moved, in ms at 30 RPM
     cards: [],        // cards drawn on the belt
     lastScan: null,
@@ -265,7 +265,7 @@
       return;
     }
     if (!app || !app.cameraOn()) {
-      toast('Start the camera so the conveyor items can be scanned.');
+      toast('Turn on the camera so the conveyor items can be scanned.');
       await send(`R|${n}|unsure||Camera off`);
       return;
     }
@@ -276,9 +276,11 @@
     await send(`R|${n}|${r.verdict}|${idx}|${field(r.top.name)}`);
   }
 
-  // Manual motor: the person taps Check freshness, the servo still reacts by itself.
+  // The person taps Check food: the servo reacts by itself. In automatic mode this works
+  // while the belt is stopped; when it runs, the belt asks for its own scans.
   belt.manualResult = (r) => {
-    if (!belt.connected || belt.motor !== 'M') return;
+    if (!belt.connected || belt.state === 'testing') return;
+    if (belt.motor === 'A' && (belt.state !== 'stopped' || !(belt.fw >= 2.3))) return;
     const idx = r.verdict === 'other' || r.verdict === 'unsure' ? '' : r.index;
     rememberScan(r, idx);
     send(`R|0|${r.verdict}|${idx}|${field(r.top.name)}`);
@@ -375,10 +377,11 @@
 
   function popup(verdict, bad) {
     const p = $('scPop');
+    const hold = running() || belt.motor === 'A' && belt.state !== 'stopped' ? 'Servo closed until it is in the tray' : 'Servo closed, start the belt';
     const text = {
       fresh: ['✓ Good food', 'Rides to the end'],
-      soon: ['! Eat soon', bad ? 'Servo pushes it into the tray' : 'Rides to the end'],
-      spoiled: ['✗ Spoiled food', bad ? 'Servo pushes it into the tray' : 'Servo is off, rides to the end'],
+      soon: ['! Eat soon', bad ? hold : 'Rides to the end'],
+      spoiled: ['✗ Spoiled food', bad ? hold : 'Servo is off, rides to the end'],
     }[verdict];
     if (!text) return;
     p.className = 'sc-pop ' + verdict;
@@ -390,12 +393,19 @@
     popTimer = setTimeout(() => { p.hidden = true; }, 2400);
   }
 
+  // How long the servo stays closed for a spoiled card: the time the card needs to reach
+  // it and fall, at this motor speed. The ESP32 works it out the same way.
+  const holdSeconds = (rpm) => (gateMs() + ((belt.cfg && belt.cfg.clearMs) || 1000)) * REF_RPM / rpm / 1000;
+  function showHold(rpm) {
+    $('servoHold').innerHTML = `Spoiled food at <b>${rpm} RPM</b>: the servo stays closed for <b>${holdSeconds(rpm).toFixed(1)} s</b> of belt movement, until the card has fallen into the tray.`;
+  }
+
   function showSpeed(rpm) {
     $('bSpeed').value = rpm;
     const out = $('bSpeedOut');
     out.textContent = `${rpm} RPM · ${rpm > SAFE_RPM ? 'above safe speed, cards may slip' : rpm === SAFE_RPM ? 'safe speed' : 'safe'}`;
     out.classList.toggle('fast', rpm > SAFE_RPM);
-  }
+    showHold(rpm);  }
 
   // ---------- hardware test ----------
   const TEST_S = 10;
@@ -537,8 +547,9 @@
     $('beltRun').textContent = manual ? 'Motor on' : 'Start belt';
     $('beltStop').textContent = manual ? 'Motor off' : 'STOP';
     $('motorHint').textContent = manual
-      ? 'You switch the motor on and off. Put a card under the camera and tap Check freshness: the servo still reacts by itself.'
-      : 'The belt stops for each scan and moves on by itself.';
+      ? 'You switch the motor on and off. Put a card under the camera and tap Check food: the servo still reacts by itself.'
+      : 'The belt stops for each scan and moves on by itself. While it is stopped you can also tap Check food.';
+    showHold(belt.rpm);
     $('scene').classList.toggle('scanning', c && belt.state === 'waiting');
     const msg = !c ? 'Connect to the ESP32 conveyor ("FreshBelt") over Bluetooth.'
       : belt.state === 'moving' ? (belt.empty ? 'No card there, moving on…' : 'Belt moving…')

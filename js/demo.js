@@ -18,7 +18,7 @@
 
     const state = () => emit(phase === 'jog' ? 'STATE|moving' : phase === 'waiting' ? 'STATE|waiting|' + itemNo : phase === 'testing' ? 'STATE|testing|' + (back ? 'B' : 'F') : 'STATE|' + phase);
     const setPhase = (p) => { phase = p; phaseAt = now; state(); };
-    const hello = () => emit(['HELLO', 'FreshBelt', '2.2', cfg.mode, cfg.runMs, rpm, cfg.dwellMs, cfg.timeoutMs, cfg.settleMs,
+    const hello = () => emit(['HELLO', 'FreshBelt', '2.3', cfg.mode, cfg.runMs, rpm, cfg.dwellMs, cfg.timeoutMs, cfg.settleMs,
       cfg.sort, itemNo, cfg.rest, cfg.push, auto ? 'A' : 'M', cfg.gateMs, cfg.clearMs].join('|'));
 
     function move() { rescan = false; stepFrom = travel; setPhase('moving'); }
@@ -28,13 +28,13 @@
     function finish(v) {
       if (v === 'other') {   // nothing there: don't follow it, don't wait
         emit('EMPTY|' + itemNo--);
-        if (auto) move();
+        if (auto && phase !== 'stopped') move();
         return;
       }
       const push = Boolean(cfg.sort) && v === 'spoiled';
       cards.push({ n: itemNo, v, push, from: travel });
       emit(`CARD|${itemNo}|${v}|${push ? 1 : 0}`);
-      if (auto) setPhase('showing');
+      if (auto && phase !== 'stopped') setPhase('showing');
     }
 
     function step(dt) {
@@ -100,9 +100,10 @@
           break;
         case 'R':
           if (phase === 'testing') { emit('ERR|Motor test running'); break; }
-          if (auto) {
+          if (auto && !(phase === 'stopped' && f[1] === '0')) {
             if (phase !== 'waiting' || +f[1] !== itemNo) break;
           } else if (cards.length && cards[cards.length - 1].from === travel) cards.pop();   // same card checked again
+          else if (rescan) rescan = false;   // the card that was waiting when the belt stopped
           else itemNo++;
           finish(f[2]);
           break;

@@ -23,7 +23,6 @@
     facing: 'environment',
     photo: null,        // last uploaded image (HTMLImageElement) in Check mode
     busy: false,
-    liveTimer: null,
   };
 
   // ---------- helpers ----------
@@ -177,7 +176,7 @@
     v.hidden = false;
     $('camHint').hidden = true;
     $('camBox').classList.add('on');
-    $('btnCam').textContent = 'Stop camera';
+    $('btnCam').textContent = 'Turn off camera';
     $('btnSwitch').disabled = false;
     refreshButtons();
   }
@@ -187,9 +186,8 @@
     app.stream = null;
     $('video').srcObject = null;
     $('camBox').classList.remove('on');
-    $('btnCam').textContent = 'Start camera';
+    $('btnCam').textContent = 'Turn on camera';
     $('btnSwitch').disabled = true;
-    setLive(false);
     if (!app.photo) $('camHint').hidden = false;
     refreshButtons();
   }
@@ -241,7 +239,7 @@
       const emptyBelt = extra && extra.source === 'belt' && r && r.verdict === 'other';
       if (logIt && r && !emptyBelt) {   // an empty belt isn't a check worth keeping
         say(r.verdict);
-        // Manual belt mode: a camera check also tells the conveyor what it saw.
+        // Check food button: the conveyor gets the result too, so the servo can react.
         if (src === $('video') && !(extra && extra.source === 'belt') && window.FreshBelt) window.FreshBelt.manualResult(r);
         if (src === $('video')) flash();
         await D.logScan({
@@ -306,16 +304,6 @@
     $('recent').innerHTML = list.length ? list.map(scanRow).join('') : `<p class="muted small">No checks yet.</p>`;
   }
 
-  function setLive(on) {
-    $('live').checked = on;
-    clearInterval(app.liveTimer);
-    app.liveTimer = null;
-    if (on) {
-      if (!app.stream) { toast('Start the camera to use Live check.'); $('live').checked = false; return; }
-      app.liveTimer = setInterval(() => check(false), 700);
-    }
-  }
-
   function modelMsg() {
     if (!app.net) return;
     const n = app.samples.filter((s) => !s.aug).length;
@@ -375,7 +363,7 @@
   }
 
   async function capture(n) {
-    if (!app.stream) return toast('Start the camera first.');
+    if (!app.stream) return toast('Turn on the camera first.');
     const frames = [];
     for (let i = 0; i < n; i++) {
       flash();
@@ -414,7 +402,7 @@
     $('viewCheck').hidden = train;
     $('viewTrain').hidden = !train;
     $(train ? 'slotTrain' : 'slotCheck').appendChild($('camCard'));
-    if (train) { setLive(false); lockState(); renderLabels(); if (D.adminUnlocked()) renderHistory(); }
+    if (train) { lockState(); renderLabels(); if (D.adminUnlocked()) renderHistory(); }
     try { history.replaceState(null, '', train ? '#train' : '#check'); } catch (e) { /* ignore */ }
   }
 
@@ -474,7 +462,6 @@
     $('voice').checked = voiceOn;
     $('voice').disabled = !canSpeak;
     $('voice').onchange = (e) => setVoice(e.target.checked);
-    $('live').onchange = (e) => setLive(e.target.checked);
 
     $('pinForm').onsubmit = async (e) => {
       e.preventDefault();
@@ -604,7 +591,7 @@
   // ---------- start ----------
   async function start() {
     bind();
-    $('camHint').innerHTML = `<div><div class="empty-art">${icon('apple')}${icon('carrot')}${icon('bread')}${icon('fish')}</div>Start the camera or upload a photo of the food</div>`;
+    $('camHint').innerHTML = `<div><div class="empty-art">${icon('apple')}${icon('carrot')}${icon('bread')}${icon('fish')}</div>Turn on the camera or upload a photo of the food</div>`;
     show(location.hash === '#train' ? 'train' : 'check');
     renderRecent();
     await D.init();

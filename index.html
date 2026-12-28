@@ -63,11 +63,11 @@
   <div class="cam" id="camBox">
     <video id="video" playsinline muted></video>
     <img id="photo" alt="Uploaded food photo" hidden>
-    <div id="camHint" class="cam-hint">Start the camera or upload a photo of the food</div>
+    <div id="camHint" class="cam-hint">Turn on the camera or upload a photo of the food</div>
     <div id="flash" class="flash"></div>
   </div>
   <div class="row">
-    <button id="btnCam" class="btn line">Start camera</button>
+    <button id="btnCam" class="btn line">Turn on camera</button>
     <button id="btnSwitch" class="btn line" disabled>Switch camera</button>
     <label class="btn line file">Upload photo<input id="fileOne" type="file" accept="image/*"></label>
   </div>
@@ -83,10 +83,10 @@
           <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#apple"></use></svg>Result</h2>
           <div class="row">
             <label class="switch"><input id="voice" type="checkbox"> <span>Voice</span></label>
-            <label class="switch"><input id="live" type="checkbox"> <span>Live check</span></label>
           </div>
         </div>
-        <div id="resEmpty" class="empty">Point the camera at the food (or upload a photo) and tap <b>Check freshness</b>.</div>
+        <button id="btnCheck" class="btn go big" disabled>Check food</button>
+        <div id="resEmpty" class="empty">Turn on the camera (or upload a photo), then tap <b>Check food</b>. Nothing is scanned until you do.</div>
         <div id="resBody" hidden>
           <div id="verdict" class="verdict">Fresh</div>
           <div class="index-row"><span>Freshness index</span><b id="indexNum">–</b></div>
@@ -99,7 +99,6 @@
             <p id="fixMsg" class="small muted"></p>
           </div>
         </div>
-        <button id="btnCheck" class="btn go big" disabled>Check freshness</button>
       </div>
     </div>
     <div class="card belt" id="beltCard">
@@ -129,6 +128,7 @@
         </div>
       </div>
       <p id="motorHint" class="small muted motor-hint"></p>
+      <p id="servoHold" class="small motor-hint"></p>
       <div id="scene" class="scene" role="img" aria-label="Conveyor: scan at the start, servo arm in the middle, spoiled tray below it, good box at the end">
         <div class="sc-cam"><i></i><span>1. Scan</span></div>
         <div class="sc-servo"><span id="scServoText">2. Servo</span><i></i><b id="scArm"></b></div>

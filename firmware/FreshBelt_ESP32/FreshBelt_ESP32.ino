@@ -44,11 +44,12 @@
       TMOTOR|F|ms  or  TMOTOR|B|ms   motor test: turn forward / backward for ms, then stop
                                   (belt must be stopped and empty; forgets cards on the belt)
       R|n|verdict|index|label     result for item n (verdict fresh/soon/spoiled/other/unsure)
-                                  manual motor: use n = 0 for the card now under the camera
+                                  n = 0: checked by hand, the card now under the camera
+                                  (manual motor, or automatic while the belt is stopped)
       JOG|ms                      move the belt for ms then stop (to position food)
       PING
     ESP32 -> App
-      HELLO|FreshBelt|2.2|mode|runMs|rpm|dwellMs|timeoutMs|settleMs|sort|count|start|stop|motor|gateMs|clearMs
+      HELLO|FreshBelt|2.3|mode|runMs|rpm|dwellMs|timeoutMs|settleMs|sort|count|start|stop|motor|gateMs|clearMs
       STATE|moving / STATE|waiting|n / STATE|showing / STATE|manual / STATE|stopped
       STATE|testing|F or B        motor test running
       RPM|n, MOTOR|A or M         speed / motor mode changed
@@ -120,7 +121,7 @@ const uint32_t SENSOR_STOP_DELAY_MS = 150;  // sensor mode: keep moving a bit to
 const uint32_t SENSOR_MAX_RUN_MS = 20000;   // sensor mode: stop if nothing arrives
 
 const char *BLE_NAME = "FreshBelt";
-const char *FW_VERSION = "2.2";
+const char *FW_VERSION = "2.3";
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // app writes here
@@ -420,7 +421,7 @@ void finishItem(const String &verdict, int index, const String &label) {
     notify("EMPTY|" + String(itemNo));
     itemNo--;
     lights(false, false, false);
-    if (autoMotor) startMoving();
+    if (autoMotor && phase != STOPPED) startMoving();
     return;
   }
   if (cardN >= MAX_CARDS) { stopAll("Too many cards"); rescan = false; notify("ERR|Too many cards before the servo"); return; }
@@ -439,11 +440,13 @@ void finishItem(const String &verdict, int index, const String &label) {
   armHold = false;
   notify("CARD|" + String(itemNo) + "|" + v + "|" + (push ? "1" : "0"));
   if (push) lcdRow(2, "-> SPOILED tray");
-  if (autoMotor) { setPhase(SHOWING); sendState(); }   // manual: the motor is left alone
+  if (autoMotor && phase != STOPPED) { setPhase(SHOWING); sendState(); }   // checked by hand: the motor is left alone
 }
 
 // Follow the cards. The arm closes as soon as a spoiled card is the next one to
-// reach it, opens once that card is in the tray, and stays open for everything else.
+// reach it and stays closed until that card is in the tray. That is a distance, not a
+// fixed time, so it follows the motor speed: seconds = (gateMs + clearMs) x 30 / RPM,
+// and it waits while the belt is stopped. It stays open for everything else.
 void updateCards() {
   uint32_t now = travelNow();
   while (cardN && now - cards[0].from >= travelFor(gateMs + clearMs)) {
@@ -609,14 +612,16 @@ void handleLine(String line) {
   }
   else if (cmd == "R" && n >= 3) {
     if (phase == TESTING) { notify("ERR|Motor test running"); return; }
-    if (autoMotor) {
+    if (autoMotor && !(phase == STOPPED && f[1] == "0")) {
       if (phase == STOPPED && rescan) return;   // stopped meanwhile: it is scanned again on restart
       if (phase != WAITING && phase != SETTLING) { notify("ERR|Not waiting for a result"); return; }
       if ((uint32_t)f[1].toInt() != itemNo) { notify("ERR|Result for another item"); return; }
     } else {
       if (digitalRead(PIN_BTN_STOP) == LOW) { notify("ERR|Release the STOP button first"); return; }
       // Checked again before the belt moved = same card, so replace its result.
-      if (cardN && cards[cardN - 1].from == travelNow()) cardN--; else itemNo++;
+      if (cardN && cards[cardN - 1].from == travelNow()) cardN--;
+      else if (rescan) rescan = false;   // the card that was waiting when the belt stopped
+      else itemNo++;
     }
     String v = f[2]; v.toLowerCase();
     int idx = n >= 4 && f[3].length() ? constrain(f[3].toInt(), 0, 100) : -1;
