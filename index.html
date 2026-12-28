@@ -116,14 +116,15 @@
       </div>
       <div class="motor">
         <div class="speed">
-          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">40 RPM · safe speed</output></label>
-          <div class="speed-track">
-            <input id="bSpeed" type="range" min="15" max="60" step="1" value="40" disabled>
-            <span class="safe-mark">40 RPM safe</span>
-          </div>
+          <label for="bSpeed">Belt motor speed <output id="bSpeedOut" for="bSpeed">60 RPM</output></label>
+          <input id="bSpeed" type="range" min="15" max="60" step="1" value="60" disabled>
+        </div>
+        <div class="belt-form">
+          <label>Conveyor rotation time (seconds)<input id="bRun" type="number" min="1" max="120" step="any" value="15" disabled></label>
+          <label>Servo closed time (seconds)<input id="bServo" type="number" min="1" max="120" step="any" value="5.0" disabled></label>
         </div>
       </div>
-      <p class="small muted motor-hint">Put a card under the camera (or upload a photo) and tap <b>Check food</b>. Then switch the motor on. The servo reacts by itself.</p>
+      <p class="small muted motor-hint">Put a card under the camera (or upload a photo) and tap <b>Check food</b>. If it finds food, the motor starts by itself and stops after the rotation time.</p>
       <p id="servoHold" class="small motor-hint"></p>
       <div id="scene" class="scene" role="img" aria-label="Conveyor: scan at the start, servo arm in the middle, spoiled tray below it, good box at the end">
         <div class="sc-cam"><i></i><span>1. Scan</span></div>
@@ -147,7 +148,6 @@
         <summary>Conveyor settings</summary>
         <div class="belt-form">
           <label>Travel time, camera to servo (s, at 30 RPM)<input id="bGate" type="number" min="0.2" max="20" step="0.1" value="2.0"></label>
-          <label>Keep servo closed after card arrives (s, at 30 RPM)<input id="bClear" type="number" min="0.2" max="5" step="0.1" value="1.0"></label>
           <label>Servo start angle (default position)<input id="bRest" type="number" min="0" max="180" value="0"></label>
           <label>Servo stop angle (push position)<input id="bPush" type="number" min="0" max="180" value="90"></label>
           <label class="check"><input id="bSort" type="checkbox" checked> Push spoiled food off the belt</label>
@@ -179,7 +179,7 @@
       </details>
     </div>
     <div class="card">
-      <div class="row between"><h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#grapes"></use></svg>Recent checks on this device</h2><span class="muted small" id="recentCount"></span></div>
+      <div class="row between"><h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#grapes"></use></svg>Recent checks on this device</h2><div class="row"><span class="muted small" id="recentCount"></span><button id="btnClearRecent" class="btn line danger" disabled>Clear history</button></div></div>
       <div id="recent" class="recent"></div>
     </div>
   </section>
@@ -247,7 +247,7 @@
           <h2><svg class="hic" aria-hidden="true"><use href="img/food.svg#milk"></use></svg>Scan history</h2>
           <div class="row">
             <button id="btnHist" class="btn line">Refresh</button>
-            <button id="btnClearHist" class="btn line danger">Clear</button>
+            <button id="btnClearHist" class="btn line danger">Clear history</button>
           </div>
         </div>
         <div id="hist" class="hist"></div>

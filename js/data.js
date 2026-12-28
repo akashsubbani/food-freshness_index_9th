@@ -111,13 +111,16 @@
     return myScans();
   }
 
+  // Only the checks kept on this device; the shared online history needs the admin.
+  function clearMyScans() { lsSet(LS.scans, []); }
+
   async function clearScans() {
     if (state.mode === 'online') await call('DELETE', '/api/scans');
-    lsSet(LS.scans, []);
+    clearMyScans();
   }
 
   window.FreshData = {
     state, init, checkPin, adminUnlocked, loadModel, saveLabels, addSamples, deleteSamples,
-    logScan, myScans, allScans, clearScans, DEFAULT_LABELS,
+    logScan, myScans, allScans, clearScans, clearMyScans, DEFAULT_LABELS,
   };
 })();

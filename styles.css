@@ -228,16 +228,11 @@ body { position: relative; }
 .belt-form input[type=range] { padding: 0; accent-color: var(--orange); }
 .belt-form output { font-weight: 400; color: var(--muted); }
 
-/* belt motor speed with the safe mark */
+/* belt motor speed and times */
 .motor { margin-top: 14px; }
 .speed label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 14px; font-weight: 600; }
 .speed output { color: var(--green); }
-.speed output.fast { color: var(--spoiled); }
-.speed-track { position: relative; padding-bottom: 22px; }
-.speed-track input { width: 100%; margin: 0; padding: 0; border: 0; background: none; min-height: 32px; display: block; accent-color: var(--orange); }
-/* 40 RPM sits 55.6% of the way along 15-60; the 16px thumb shifts it slightly. */
-.safe-mark { position: absolute; left: calc(55.556% - 0.9px); top: 24px; transform: translateX(-50%); padding-top: 10px; font-size: 12px; font-weight: 700; line-height: 1.4; color: var(--green); white-space: nowrap; pointer-events: none; }
-.safe-mark::before { content: ""; position: absolute; top: 0; left: 50%; width: 3px; height: 10px; margin-left: -1.5px; border-radius: 2px; background: var(--green); }
+.speed input { width: 100%; margin: 0; padding: 0; border: 0; background: none; min-height: 32px; display: block; accent-color: var(--orange); }
 .motor-hint { margin: 4px 0 0; }
 
 /* conveyor animation (positions match CAM_X / ARM_X / END_X in js/belt.js) */

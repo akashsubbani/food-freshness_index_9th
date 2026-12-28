@@ -10,7 +10,7 @@ A web app that tells you if food is **Fresh**, **Eat soon** or **Spoiled** from 
 | `fonts/`, `img/` | Poppins font and the food illustrations |
 | `api/` | **Backend**: Vercel functions that store the trained model and the scan history in Redis |
 | `firmware/FreshBelt_ESP32/` | **ESP32 conveyor**: gear-motor belt, servo and end stages, Bluetooth, MG996R pusher arm, STOP button |
-| `tests/` | `npm test` runs 26 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
+| `tests/` | `npm test` runs 29 classifier, conveyor demo and API tests. `npm run dev` runs the whole site locally |
 
 ## How it works
 
@@ -45,7 +45,9 @@ Food cards (printed food photos on stiff tiles) ride a belt in three stages:
 
 The app shows all this live: the belt runs when the real one does, cards ride along it, and a "Good food" or "Spoiled food" message pops up after each scan and disappears again.
 
-**Belt motor:** you switch it on and off yourself with **Motor on** and **Motor off**. The belt never starts, stops or scans by itself. Only the servo reacts by itself, to each result. The motor is a 60 RPM gear motor, run at **40 RPM** by default. The slider goes from 15 to 60 RPM with 40 marked as the safe speed.
+**Belt motor:** it starts by itself when **Check food** finds food (Fresh, Eat soon or Spoiled) and stops after the **conveyor rotation time**, 15 seconds by default. If a card has not passed the servo by then, the belt runs until it has. **Motor on** keeps the belt running until **Motor off**. The motor is a 60 RPM gear motor and runs at 60 RPM by default; the slider goes from 15 to 60. Nothing is ever scanned by itself.
+
+**Servo closed time** is how long the arm stays closed for spoiled food, 5 seconds by default. Both times are in the conveyor box and are saved to the ESP32 as soon as you change them.
 
 The **STOP** button on the box, **Motor off** in the app and the **Esc** key all stop the belt at once. The belt also stops if the app disconnects.
 
@@ -82,7 +84,7 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 1. Mount the phone or laptop camera above the start of the belt, looking straight down, with even light.
 2. Open the app in **Chrome** (Android or laptop). On iPhone, use the **Bluefy** browser, because Safari has no Bluetooth.
 3. Under **Check food > Conveyor belt**, tap **Connect conveyor** and pick **FreshBelt**.
-4. Put a card under the camera and tap **Check food**. Then tap **Motor on**. Spoiled food is pushed into the tray, the rest rides to the end. You can leave the motor on and check each card as it passes under the camera, or tap **Motor off** between cards.
+4. Put a card under the camera and tap **Check food**. If it finds food, the belt starts by itself. Spoiled food is pushed into the tray, the rest rides to the end, and the belt stops, ready for the next card.
 5. An uploaded photo works the same way: tap **Check food**, and the servo reacts to that result for the card at the start of the belt.
 6. Under **Conveyor settings** you can set the travel time, the servo start and stop angles, and **Nudge belt**. Then tap **Save to ESP32**, and the ESP32 remembers them. The motor speed is saved as soon as you change it.
 
@@ -91,28 +93,28 @@ If the belt runs backwards, swap the motor wires or set `MOTOR_REVERSED = true`.
 - **Voice** (in the Result box) says the result after each scan.
 - **Session summary** counts the sorted cards. Download it as a CSV file or reset it. It is cleared when the page is reloaded.
 - **Checked the wrong picture?** Check again before the belt moves, and the new result replaces the old one. If the scan says **Not food**, nothing is sorted or counted.
-- **After updating:** the app and the sketch must match. This app needs sketch **3.0** or newer.
+- **After updating:** the app and the sketch must match. This app needs sketch **3.2** or newer.
 
 ### Hardware test
 Tests the gear motor and the servo without scanning. Take all cards off the belt and keep hands clear of the arm.
 - **In the app:** **Conveyor settings > Hardware test**. Test the **gear motor** forward or backward (10 seconds), the **servo** (start angle, stop angle, back), or **both** one after the other. **Stop test** or any STOP ends it.
-- **Without Bluetooth:** in the Serial Monitor (115200 baud, line ending **New Line**) type `TMOTOR|F|10000` or `TMOTOR|B|10000` (forward / backward, time in ms), or `TSORT` for the servo. `RPM|40` sets the speed, `SA|0|90` sets the servo angles and `STOP` stops everything.
-At 40 RPM the motor shaft should make about 6 to 7 turns in 10 seconds. If forward runs the belt the wrong way, swap the two motor wires or set `MOTOR_REVERSED = true`.
+- **Without Bluetooth:** in the Serial Monitor (115200 baud, line ending **New Line**) type `TMOTOR|F|10000` or `TMOTOR|B|10000` (forward / backward, time in ms), or `TSORT` for the servo. `RPM|60` sets the speed, `SA|0|90` sets the servo angles and `STOP` stops everything.
+At 60 RPM the motor shaft should make about 10 turns in 10 seconds. If forward runs the belt the wrong way, swap the two motor wires or set `MOTOR_REVERSED = true`.
 
 ### Set the servo timing (do this once)
 There is no sensor at the servo, so the ESP32 works out where a card is from motor speed and time.
-1. Set the speed you will use (40 RPM is the safe speed). Under **Conveyor settings > Timing setup**, tap **Start timing setup**.
+1. Set the speed you will use. Under **Conveyor settings > Timing setup**, tap **Start timing setup**.
 2. Put a card under the camera and tap **Card leaves the camera** (the belt starts), then tap **Card is at the servo** when it gets there. The app saves the travel time.
-3. The servo closes right after a spoiled scan and stays closed until the card is in the tray. In seconds of belt movement that is (travel time + keep closed time) x 30 / RPM, so it is longer at low speed and shorter at high speed. The app shows it under the speed slider. If the belt is stopped, the servo waits.
-4. **Keep servo closed after card arrives** must be long enough for the card to fall into the tray.
+3. The servo closes right after a spoiled scan and stays closed until the card is in the tray. You set that time in seconds with **Servo closed time**. If you change the motor speed it is worked out again: longer at low speed, shorter at high speed. If the belt is stopped, the servo waits.
+4. Raise **Servo closed time** if the arm opens before the card has fallen into the tray.
 5. Keep cards further apart than that closing time, so the arm is open again before the next good card arrives.
 
-Both times are given as if the belt ran at 30 RPM, and are rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
+The travel time is given as if the belt ran at 30 RPM, and is rescaled when you change the speed. Motors aren't perfectly linear, so check the timing again after a big speed change.
 
 Tip: teach the app with photos taken **on the belt, under the same camera and light**. That is the single biggest accuracy win.
 
 ### Keeping tokens on the belt
-Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap at the servo arm, above the spoiled tray, and optional cleats one token apart. Run at 40 RPM or slower. The firmware ramps the belt up and down gently.
+Use flat, heavy tokens (a laminated print on 3 mm MDF, acrylic or a 3D-printed tile), a grippy belt (rubber, EVA foam or canvas), low side rails with a gap at the servo arm, above the spoiled tray, and optional cleats one token apart. If cards slip, lower the motor speed. The firmware ramps the belt up and down gently.
 
 ## Put it on GitHub
 
@@ -122,7 +124,7 @@ Create a new repository and upload **everything in this folder**, keeping the fo
 
 1. vercel.com > **Add New > Project**, pick the repository, **Import**. Framework Preset: **Other**. No build command. **Deploy**.
 2. **Share the trained model across all devices** (recommended): in the project, go to **Storage > Create Database > Upstash for Redis** (the free plan is enough) and connect it. Vercel adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` for you.
-3. **Settings > Environment Variables**: add `ADMIN_PIN` with a PIN of your choice. Then only people with the PIN can train or see the scan history. Anyone with the link can still check food.
+3. **Settings > Environment Variables**: add `ADMIN_PIN` with a PIN of your choice. Then only people with the PIN can train or see the scan history. Anyone with the link can still check food. **Clear history** under Check food clears only the checks kept on that device; under Train it clears the whole shared history.
 4. **Deployments > Redeploy**.
 
 Without a database the app still works fully, but the training stays in that one browser. The chip at the top right shows **Model saved online** or **Saved on this device**. Use **Backup > Download backup** to move a trained model between devices or projects.
@@ -132,7 +134,7 @@ The camera needs https, which Vercel gives you. On iPhone it works in Safari and
 ## Run locally
 
 ```
-npm test          # 26 tests
+npm test          # 29 tests
 npm run dev       # http://localhost:8080 with an in-memory database
 ```
 Camera access works on `localhost` too.

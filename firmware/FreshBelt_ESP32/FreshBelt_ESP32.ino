@@ -10,8 +10,10 @@
               goes back to its default angle. For good food the arm never moves.
     3. END    good cards ride past the open arm and fall into the box at the end.
 
-  The belt motor (60 RPM gear motor on an L298N) is switched on and off by hand. The
-  belt never starts, stops or scans by itself. The servo reacts to each result by itself.
+  The belt motor (60 RPM gear motor on an L298N) starts by itself when a check finds
+  food, and stops again after the rotation time (runMs, 15 s). If a card has not passed
+  the servo by then, it runs until it has. RUN switches the motor on until STOP.
+  Nothing is ever scanned by itself.
   STOP push button on the box stops the belt at once (any time). START button
   (optional) starts it again; the app's Motor on / Motor off buttons do the same.
 
@@ -26,11 +28,12 @@
   Bluetooth: Nordic UART Service, device name "FreshBelt". One command per line,
   fields separated by '|'.
     App -> ESP32
-      RUN                         motor on
+      RUN                         motor on until STOP
       STOP                        motor off, stop everything
-      RPM|n                       belt motor speed, 15-60 RPM (40 is the safe speed)
-      CFG|gateMs|clearMs          gateMs = travel from camera to servo arm,
-                                  clearMs = how long the arm stays closed after that
+      RPM|n                       belt motor speed, 15-60 RPM
+      CFG|gateMs|clearMs|runMs    gateMs = travel from camera to servo arm,
+                                  clearMs = how long the arm stays closed after that,
+                                  runMs = how long the belt turns after a check (real time)
       SORT|1  or  SORT|0          sorter servo on / off
       SA|start|stop               servo default and push angles (0-180), e.g. SA|0|90
       TSORT                       test the sorter arm once (belt must be stopped)
@@ -41,8 +44,9 @@
       JOG|ms                      move the belt for ms then stop (to position food)
       PING
     ESP32 -> App
-      HELLO|FreshBelt|3.0|rpm|sort|count|start|stop|gateMs|clearMs
-      STATE|on / STATE|moving (nudge) / STATE|stopped
+      HELLO|FreshBelt|3.2|rpm|sort|count|start|stop|gateMs|clearMs|runMs
+      STATE|on|ms                 motor on for ms after a check, 0 = until STOP
+      STATE|moving (nudge) / STATE|stopped
       STATE|testing|F or B        motor test running
       RPM|n                       speed changed
       CARD|n|verdict|push         card n was scanned and is being followed (push 1 = will be pushed off)
@@ -98,15 +102,17 @@ const int SERVO_MIN_US = 500, SERVO_MAX_US = 2400;
 
 // ---------------- Defaults (changed from the app, saved in flash) ----------------
 const int MOTOR_MAX_RPM = 60;          // your gear motor's speed at full voltage
-const int SAFE_RPM = 40;               // default; faster than this and cards may slip
+const int DEF_RPM = 60;                // default speed
 const int REF_RPM = 30;                // travel times are given at this speed (don't change)
 const int MIN_RPM = 15;                // slower than this and the motor may stall
 // Travel times at REF_RPM (measure them on your belt, then set them in the app).
 const uint32_t DEF_GATE_MS = 2000;     // from the camera to the servo arm
-const uint32_t DEF_CLEAR_MS = 1000;    // arm stays closed this long after the card arrives
+const uint32_t DEF_CLEAR_MS = 8000;    // arm stays closed this long after the card arrives
+
+const uint32_t DEF_RUN_MS = 15000;     // belt rotation time after a check (real time, any speed)
 
 const char *BLE_NAME = "FreshBelt";
-const char *FW_VERSION = "3.0";
+const char *FW_VERSION = "3.2";
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // app writes here
@@ -131,10 +137,11 @@ uint32_t phaseAt = 0;           // millis() when the phase started
 bool sortOn = true;
 int sortRest, sortPush;
 int servoNow = 90;
-uint32_t gateMs, clearMs;
+uint32_t gateMs, clearMs, runMs;
 int rpm;
 uint32_t itemNo = 0;            // items scanned since power on
 uint32_t jogMs = 0;
+bool timedRun = false;          // RUNNING was started by a check, so it stops by itself
 uint32_t motorTestMs = 0;       // TMOTOR: how long and which way
 bool motorTestBack = false;
 int counts[3] = {0, 0, 0};      // fresh, soon, spoiled since power on
@@ -315,27 +322,29 @@ void lcdStatus(const String &line1, const String &line2) {
 }
 
 // ---------------- Settings ----------------
+// "speed" and "close" are new names: older sketches saved other values as rpm and hold.
 void loadSettings() {
   prefs.begin("freshbelt", false);
-  rpm = constrain(prefs.getInt("rpm", SAFE_RPM), MIN_RPM, MOTOR_MAX_RPM);
+  rpm = constrain(prefs.getInt("speed", DEF_RPM), MIN_RPM, MOTOR_MAX_RPM);
   gateMs = prefs.getUInt("gate", DEF_GATE_MS);
-  clearMs = prefs.getUInt("clear", DEF_CLEAR_MS);
+  clearMs = prefs.getUInt("close", DEF_CLEAR_MS);
+  runMs = prefs.getUInt("run", DEF_RUN_MS);
   sortOn = prefs.getBool("sort", true);
   sortRest = prefs.getInt("sRest", DEF_SORT_REST);
   sortPush = prefs.getInt("sPush", DEF_SORT_PUSH);
 }
 void saveSettings() {
-  prefs.putInt("rpm", rpm); prefs.putBool("sort", sortOn);
+  prefs.putInt("speed", rpm); prefs.putBool("sort", sortOn);
   prefs.putInt("sRest", sortRest); prefs.putInt("sPush", sortPush);
-  prefs.putUInt("gate", gateMs); prefs.putUInt("clear", clearMs);
+  prefs.putUInt("gate", gateMs); prefs.putUInt("close", clearMs); prefs.putUInt("run", runMs);
 }
 void sendHello() {
   notify(String("HELLO|FreshBelt|") + FW_VERSION + "|" + rpm + "|" + (sortOn ? 1 : 0) + "|" + itemNo + "|" +
-         sortRest + "|" + sortPush + "|" + gateMs + "|" + clearMs);
+         sortRest + "|" + sortPush + "|" + gateMs + "|" + clearMs + "|" + runMs);
 }
 void sendState() {
   switch (phase) {
-    case RUNNING: notify("STATE|on"); break;
+    case RUNNING: notify("STATE|on|" + String(timedRun ? runMs : 0)); break;
     case JOGGING: notify("STATE|moving"); break;
     case TESTING: notify(String("STATE|testing|") + (motorTestBack ? "B" : "F")); break;
     default: notify("STATE|stopped");
@@ -345,10 +354,19 @@ void sendState() {
 // ---------------- Belt and cards ----------------
 // RUN command or START button.
 void runBelt() {
+  timedRun = false;
   motorStart();
   setPhase(RUNNING);
   sendState();
   lcdStatus("Motor on", String(rpm) + " RPM");
+}
+// A check found food: turn the belt for runMs. Another check starts the time again.
+void runTimed() {
+  if (phase == RUNNING && !timedRun) return;   // switched on by hand: stays on
+  timedRun = true;
+  if (phase != RUNNING) motorStart();
+  setPhase(RUNNING);
+  sendState();
 }
 void stopAll(const char *why);
 
@@ -376,6 +394,7 @@ void finishItem(const String &verdict, int index, const String &label) {
   armHold = false;
   notify("CARD|" + String(itemNo) + "|" + v + "|" + (push ? "1" : "0"));
   if (push) lcdRow(2, "-> SPOILED tray");
+  if (v == "fresh" || v == "soon" || v == "spoiled") runTimed();
 }
 
 // Follow the cards. The arm closes as soon as a spoiled card is the next one to
@@ -411,6 +430,9 @@ void stopAll(const char *why) {
 void updateBelt() {
   uint32_t t = millis() - phaseAt;
   switch (phase) {
+    case RUNNING:   // never leave a card half way: wait until the last one has passed the servo
+      if (timedRun && t >= runMs && !cardN) { motorSoftStop(); setPhase(STOPPED); sendState(); lcdStatus("Belt stopped", "Next card please"); }
+      break;
     case JOGGING:
       if (t >= jogMs) { motorSoftStop(); setPhase(STOPPED); sendState(); }
       break;
@@ -504,7 +526,8 @@ void handleLine(String line) {
   }
   else if (cmd == "CFG" && n >= 3) {
     gateMs = constrain(f[1].toInt(), 200, 20000);
-    clearMs = constrain(f[2].toInt(), 200, 5000);
+    clearMs = constrain(f[2].toInt(), 200, 120000);
+    if (n >= 4) runMs = constrain(f[3].toInt(), 1000, 120000);
     saveSettings(); sendHello();
   }
   else if (cmd == "R" && n >= 2) {

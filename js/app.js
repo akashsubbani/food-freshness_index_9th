@@ -309,6 +309,7 @@
 
   function renderRecent() {
     const list = D.myScans().slice(0, 8);
+    $('btnClearRecent').disabled = !list.length;
     $('recentCount').textContent = list.length ? list.length + ' shown' : '';
     $('recent').innerHTML = list.length ? list.map(scanRow).join('') : `<p class="muted small">No checks yet.</p>`;
   }
@@ -564,12 +565,19 @@
     };
 
     $('btnHist').onclick = renderHistory;
-    $('btnClearHist').onclick = async (e) => {
-      const b = e.currentTarget;
-      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to clear'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Clear'; }, 4000); return; }
-      try { await D.clearScans(); renderHistory(); renderRecent(); toast('History cleared.'); } catch (er) { toast(er.message); }
-      b.dataset.sure = ''; b.textContent = 'Clear';
+    // Two taps, so the history isn't cleared by accident.
+    const clearButton = (id, clear) => {
+      const b = $(id);
+      let timer;
+      const reset = () => { clearTimeout(timer); b.dataset.sure = ''; b.textContent = 'Clear history'; };
+      b.onclick = async () => {
+        if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to clear'; timer = setTimeout(reset, 4000); return; }
+        reset();
+        try { await clear(); renderRecent(); toast('History cleared.'); } catch (er) { toast(er.message); }
+      };
     };
+    clearButton('btnClearRecent', D.clearMyScans);
+    clearButton('btnClearHist', async () => { await D.clearScans(); renderHistory(); });
 
     $('btnExport').onclick = () => {
       const data = { app: 'FreshScan', version: 1, savedAt: new Date().toISOString(), labels: app.labels,

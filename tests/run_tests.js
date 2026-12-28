@@ -101,26 +101,40 @@ async function call(mod, method, url, body, headers) {
     return { out, say: d.receive, run: (ms) => { for (let i = 0; i < ms; i += 20) d.step(20); }, has: (l) => out.includes(l) };
   };
   await t('good card: servo stays put, card rides to the end', () => {
-    const b = belt(); b.say('R|fresh|90|x'); b.say('RUN'); b.run(5000);
+    const b = belt(); b.say('R|fresh|90|x'); b.run(6000);
     assert(b.has('DONE|1|fresh|belt')); assert(!b.out.some((l) => l.startsWith('GATE')));
   });
   await t('spoiled card: servo closes, card goes in the tray, servo opens', () => {
-    const b = belt(); b.say('RUN'); b.say('R|spoiled|5|x'); b.run(100);
-    assert(b.has('GATE|1|1')); assert(!b.has('GATE|0')); b.run(5000);
+    const b = belt(); b.say('R|spoiled|5|x'); b.run(100);
+    assert(b.has('GATE|1|1')); assert(!b.has('GATE|0')); b.run(5500);
     assert(b.has('DONE|1|spoiled|spoiled')); assert(b.has('GATE|0'));
   });
   await t('servo stays closed for the travel time at the motor speed', () => {
     for (const rpm of [20, 40, 60]) {
-      const b = belt(); b.say('RPM|' + rpm); b.say('R|spoiled|5|x'); b.run(3000);
+      const b = belt(); b.say('RPM|' + rpm); b.say('R|spoiled|5|x'); b.say('STOP'); b.run(3000);
       assert(b.has('GATE|1|1') && !b.has('GATE|0'), 'closed while the belt is stopped');
-      const ms = 3000 * 30 / rpm; b.say('RUN'); b.run(ms - 100); assert(!b.has('GATE|0'), `too short at ${rpm}`);
+      const ms = 10000 * 30 / rpm; b.say('RUN'); b.run(ms - 100); assert(!b.has('GATE|0'), `too short at ${rpm}`);
       b.run(200); assert(b.has('GATE|0') && b.has('DONE|1|spoiled|spoiled'), `too long at ${rpm}`);
     }
   });
-  await t('nothing is automatic: a check never moves the belt, the motor runs until it is switched off', () => {
-    for (const v of ['fresh', 'spoiled', 'other']) { const b = belt(); b.say(`R|${v}|5|x`); b.run(3000); assert(!b.out.some((l) => l.startsWith('STATE'))); }
-    const b = belt(); b.say('RUN'); b.run(60000); assert.deepStrictEqual(b.out, ['STATE|on']);
-    b.say('STOP'); b.run(60000); assert.deepStrictEqual(b.out, ['STATE|on', 'STATE|stopped']);
+  await t('a check that finds food runs the belt for the rotation time', () => {
+    for (const v of ['fresh', 'soon', 'spoiled']) {
+      const b = belt(), stopped = () => b.has('STATE|stopped'); b.say(`R|${v}|5|x`); assert(b.has('STATE|on|15000'));
+      b.run(14900); assert(!stopped()); b.run(200); assert(stopped());
+      b.out.length = 0; b.say('CFG|2000|8000|7000'); b.say(`R|${v}|5|x`); b.run(6900); assert(!stopped()); b.run(200); assert(stopped());
+    }
+  });
+  await t('a second check starts the rotation time again', () => {
+    const b = belt(); b.say('R|fresh|90|x'); b.run(10000); b.say('R|fresh|90|x'); b.run(14900); assert(!b.has('STATE|stopped')); b.run(200); assert(b.has('STATE|stopped'));
+  });
+  await t('slow motor: the belt runs on until the card has passed the servo', () => {
+    const b = belt(); b.say('RPM|15'); b.say('R|spoiled|5|x'); b.run(19800); assert(!b.has('STATE|stopped')); b.run(400);
+    assert(b.has('DONE|1|spoiled|spoiled') && b.has('GATE|0') && b.has('STATE|stopped'));
+  });
+  await t('no food or not sure: the belt stays off; Motor on runs until Motor off', () => {
+    for (const v of ['other', 'unsure']) { const b = belt(); b.say(`R|${v}||x`); b.run(3000); assert(!b.out.some((l) => l.startsWith('STATE'))); }
+    const b = belt(); b.say('RUN'); b.run(60000); b.say('R|fresh|90|x'); b.run(60000); assert.strictEqual(b.out.filter((l) => l.startsWith('STATE')).join(), 'STATE|on|0');
+    b.say('STOP'); b.run(60000); assert.strictEqual(b.out.pop(), 'STATE|stopped');
   });
   await t('same card checked again replaces its result; no food frees the number', () => {
     const b = belt(); b.say('R|spoiled|5|x'); b.say('R|fresh|90|x'); assert(b.has('CARD|1|spoiled|1') && b.has('CARD|1|fresh|0'));
@@ -131,7 +145,7 @@ async function call(mod, method, url, body, headers) {
     const b = belt(); b.say('RUN'); b.say('R|spoiled|5|x'); b.say('TMOTOR|B|1000');
     assert(b.has('ERR|Stop the belt first')); b.say('STOP'); b.out.length = 0; b.say('TMOTOR|B|1000'); b.run(1100);
     assert.strictEqual(b.out[0], 'STATE|testing|B'); assert(b.has('STATE|stopped'));
-    b.say('RUN'); b.run(3400); assert(!b.out.some((l) => l.startsWith('DONE')));
+    b.say('RUN'); b.run(9000); assert(!b.out.some((l) => l.startsWith('DONE')));
   });
 
   console.log('API');

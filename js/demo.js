@@ -6,19 +6,20 @@
 (function (root) {
   'use strict';
 
-  const SAFE_RPM = 40, REF_RPM = 30, SWING_MS = 230, TEST_HOLD_MS = 500;
+  const REF_RPM = 30, SWING_MS = 230, TEST_HOLD_MS = 500;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, parseInt(v, 10) || 0));
 
   function create(emit) {
-    const cfg = { rpm: SAFE_RPM, sort: 1, rest: 0, push: 90, gateMs: 2000, clearMs: 1000 };
+    const cfg = { rpm: 60, sort: 1, rest: 0, push: 90, gateMs: 2000, clearMs: 8000, runMs: 15000 };
     let phase = 'stopped';                      // stopped, on, moving (nudge), testing
     let now = 0, phaseAt = 0, travel = 0;       // travel is in ms at 30 RPM
     let itemNo = 0, jogMs = 0, testMs = 0, back = false;
+    let timed = false;                          // started by a check, so it stops by itself
     let cards = [], gate = 0, armReadyAt = 0, testEnd = 0;
 
-    const state = () => emit('STATE|' + phase + (phase === 'testing' ? (back ? '|B' : '|F') : ''));
+    const state = () => emit('STATE|' + phase + (phase === 'testing' ? (back ? '|B' : '|F') : phase === 'on' ? '|' + (timed ? cfg.runMs : 0) : ''));
     const setPhase = (p) => { phase = p; phaseAt = now; state(); };
-    const hello = () => emit(['HELLO', 'FreshBelt', '3.0', cfg.rpm, cfg.sort, itemNo, cfg.rest, cfg.push, cfg.gateMs, cfg.clearMs].join('|'));
+    const hello = () => emit(['HELLO', 'FreshBelt', '3.2', cfg.rpm, cfg.sort, itemNo, cfg.rest, cfg.push, cfg.gateMs, cfg.clearMs, cfg.runMs].join('|'));
     const openArm = () => { armReadyAt = now + SWING_MS; emit('GATE|0'); };
 
     function step(dt) {
@@ -26,6 +27,7 @@
       if (phase === 'on' || phase === 'moving') travel += dt * cfg.rpm / REF_RPM;
       const t = now - phaseAt;
       if ((phase === 'moving' && t >= jogMs) || (phase === 'testing' && t >= testMs)) setPhase('stopped');
+      if (phase === 'on' && timed && t >= cfg.runMs && !cards.length) setPhase('stopped');
 
       while (cards.length && travel - cards[0].from >= cfg.gateMs + cfg.clearMs) {
         const c = cards.shift();
@@ -45,6 +47,7 @@
       const push = Boolean(cfg.sort) && v === 'spoiled';
       cards.push({ n: itemNo, v, push, from: travel });
       emit(`CARD|${itemNo}|${v}|${push ? 1 : 0}`);
+      if (v !== 'unsure' && (phase !== 'on' || timed)) { timed = true; setPhase('on'); }
     }
 
     function receive(line) {
@@ -52,12 +55,12 @@
       const stopped = () => { if (phase !== 'stopped') emit('ERR|Stop the belt first'); return phase === 'stopped'; };
       switch (f[0]) {
         case 'HELLO': hello(); state(); break;
-        case 'RUN': if (phase === 'stopped' || phase === 'moving') setPhase('on'); else state(); break;
+        case 'RUN': if (phase === 'stopped' || phase === 'moving') { timed = false; setPhase('on'); } else state(); break;
         case 'STOP': if (testEnd) { testEnd = 0; openArm(); } setPhase('stopped'); break;
         case 'RPM': cfg.rpm = clamp(f[1], 15, 60); emit('RPM|' + cfg.rpm); break;
         case 'SORT': cfg.sort = f[1] === '1' ? 1 : 0; hello(); break;
         case 'SA': cfg.rest = clamp(f[1], 0, 180); cfg.push = clamp(f[2], 0, 180); hello(); break;
-        case 'CFG': cfg.gateMs = clamp(f[1], 200, 20000); cfg.clearMs = clamp(f[2], 200, 5000); hello(); break;
+        case 'CFG': cfg.gateMs = clamp(f[1], 200, 20000); cfg.clearMs = clamp(f[2], 200, 120000); if (f[3]) cfg.runMs = clamp(f[3], 1000, 120000); hello(); break;
         case 'JOG': if (stopped()) { jogMs = clamp(f[1], 50, 5000); setPhase('moving'); } break;
         case 'TMOTOR':
           if (!stopped()) break;

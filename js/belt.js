@@ -2,8 +2,8 @@
   FreshBelt: connects FreshScan to the ESP32 conveyor over Bluetooth (Web Bluetooth,
   Nordic UART Service). The person taps Check food, the app scans once and sends
   R|verdict|index|label. The ESP32 then follows the card: spoiled ones are pushed into
-  the tray by the servo half way along, the rest fall off the end. The motor is switched
-  on and off by hand. The scene in the panel mirrors all that.
+  the tray by the servo half way along, the rest fall off the end. The motor starts when a check
+  finds food and stops after the rotation time. The scene in the panel mirrors all that.
   Protocol details are at the top of firmware/FreshBelt_ESP32/FreshBelt_ESP32.ino.
 */
 (function () {
@@ -15,7 +15,7 @@
   const TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';  // ESP32 notifies
   const VERDICT_NAME = { fresh: 'Fresh', soon: 'Eat soon', spoiled: 'Spoiled', other: 'Not food', unsure: 'Not sure' };
 
-  const SAFE_RPM = 40;   // default speed and the mark on the slider
+  const DEF_RPM = 60;    // default speed
   const REF_RPM = 30;    // travel times are given at this speed
   // Scene positions in % of its width (match .scene in styles.css).
   const CAM_X = 14, ARM_X = 43, END_X = 84;
@@ -36,7 +36,7 @@
     connected: false, state: 'stopped', cfg: null,
     stats: noStats(),
     log: [],
-    rpm: SAFE_RPM,
+    rpm: DEF_RPM,
     travel: 0,        // how far the belt has moved, in ms at 30 RPM
     cards: [],        // cards drawn on the belt
     lastScan: null,
@@ -166,9 +166,9 @@
     const f = line.split('|');
     switch (f[0]) {
       case 'HELLO':
-        if (!(parseFloat(f[2]) >= 3)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch (3.0).'); break; }
-        belt.rpm = +f[3] || SAFE_RPM;
-        belt.cfg = { sort: f[4] === '1', rest: +f[6], push: +f[7], gateMs: +f[8], clearMs: +f[9] };
+        if (!(parseFloat(f[2]) >= 3.2)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch (3.2).'); break; }
+        belt.rpm = +f[3] || DEF_RPM;
+        belt.cfg = { sort: f[4] === '1', rest: +f[6], push: +f[7], gateMs: +f[8], clearMs: +f[9], runMs: +f[10] };
         if (f[5] === '0') forgetCards();   // the board has just been switched on
         fillForm();
         render();
@@ -176,6 +176,7 @@
       case 'STATE':
         tick();
         belt.state = f[1];
+        belt.timed = f[1] === 'on' ? +f[2] : 0;   // ms, 0 = until Motor off
         belt.back = f[1] === 'testing' && f[2] === 'B';
         if (f[1] === 'testing') forgetCards();   // the ESP32 forgets them too
         if (measure.step === 2) {
@@ -188,7 +189,7 @@
         break;
       case 'RPM':
         tick();
-        belt.rpm = +f[1] || SAFE_RPM;
+        belt.rpm = +f[1] || DEF_RPM;
         showSpeed(belt.rpm);
         renderHwTest();
         break;
@@ -256,6 +257,7 @@
     if (old) removeCard(old);
     addCard(n, verdict, bad, s.pic, s.icon);
     popup(verdict, bad);
+    if (verdict === 'unsure' && !running()) toast('Not sure what this is, so the belt did not start. Check again, or tap Motor on.');
     render();
   }
 
@@ -330,7 +332,7 @@
 
   function popup(verdict, bad) {
     const p = $('scPop');
-    const hold = running() ? 'Servo closed until it is in the tray' : 'Servo closed, switch the motor on';
+    const hold = 'Servo closed until it is in the tray';
     const text = {
       fresh: ['✓ Good food', 'Rides to the end'],
       soon: ['! Eat soon', bad ? hold : 'Rides to the end'],
@@ -346,19 +348,35 @@
     popTimer = setTimeout(() => { p.hidden = true; }, 2400);
   }
 
-  // How long the servo stays closed for a spoiled card: the time the card needs to reach
-  // it and fall, at this motor speed. The ESP32 works it out the same way.
-  const holdSeconds = (rpm) => (gateMs() + ((belt.cfg && belt.cfg.clearMs) || 1000)) * REF_RPM / rpm / 1000;
+  // How long the servo stays closed for a spoiled card at this motor speed. It is set in
+  // seconds but kept as belt travel, so a slower motor gets a longer time by itself.
+  const holdSeconds = (rpm) => (gateMs() + ((belt.cfg && belt.cfg.clearMs) || 8000)) * REF_RPM / rpm / 1000;
   function showHold(rpm) {
-    $('servoHold').innerHTML = `Spoiled food at <b>${rpm} RPM</b>: the servo stays closed for <b>${holdSeconds(rpm).toFixed(1)} s</b> of belt movement, until the card has fallen into the tray.`;
+    const hold = holdSeconds(rpm), run = belt.cfg ? belt.cfg.runMs / 1000 : 15;
+    if (document.activeElement !== $('bServo')) $('bServo').value = hold.toFixed(1);
+    if (document.activeElement !== $('bRun')) $('bRun').value = run;
+    $('servoHold').textContent = 'The servo time is for this motor speed: slower motor, longer time.'
+      + (hold > run ? ` The servo needs longer than the rotation time, so for each card the belt runs ${hold.toFixed(1)} s.` : '');
   }
 
   function showSpeed(rpm) {
     $('bSpeed').value = rpm;
-    const out = $('bSpeedOut');
-    out.textContent = `${rpm} RPM · ${rpm > SAFE_RPM ? 'above safe speed, cards may slip' : rpm === SAFE_RPM ? 'safe speed' : 'safe'}`;
-    out.classList.toggle('fast', rpm > SAFE_RPM);
+    $('bSpeedOut').textContent = rpm + ' RPM';
     showHold(rpm);
+  }
+
+  // Rotation and servo time are sent as soon as they are changed. The ESP32 answers with
+  // what it saved, and that fills the boxes in again.
+  function sendTimes() {
+    const c = belt.cfg;
+    if (!c) return;
+    const sec = (id, old) => { const v = parseFloat($(id).value); return v > 0 ? Math.min(120, v) : old; };
+    const run = sec('bRun', c.runMs / 1000), now = holdSeconds(belt.rpm);
+    const hold = $('bServo').value === now.toFixed(1) ? now : sec('bServo', now);   // unchanged: keep it exact
+    const least = (c.gateMs + 200) * REF_RPM / belt.rpm / 1000;
+    if (hold < least) toast(`The card needs ${(c.gateMs * REF_RPM / belt.rpm / 1000).toFixed(1)} s to reach the servo, so it can't open sooner.`);
+    const clear = Math.round(Math.min(120000, Math.max(hold, least) * 1000 * belt.rpm / REF_RPM - c.gateMs));
+    send(`CFG|${c.gateMs}|${clear}|${Math.round(Math.max(1, run) * 1000)}`);
   }
 
   // ---------- hardware test ----------
@@ -487,13 +505,14 @@
     document.body.classList.toggle('belt-live', c);
     $('beltChip').className = 'chip-belt ' + (demo ? 'demo' : c ? 'on' : '');
     $('beltChip').textContent = demo ? 'Demo, no ESP32' : c ? 'Connected' : 'Not connected';
-    ['beltStop', 'beltSave', 'beltJog', 'bSpeed'].forEach((id) => { $(id).disabled = !c; });
+    ['beltStop', 'beltSave', 'beltJog', 'bSpeed', 'bRun', 'bServo'].forEach((id) => { $(id).disabled = !c; });
     $('beltRun').disabled = !c || belt.state !== 'stopped' || measure.step > 0;
     $('beltSample').disabled = belt.state === 'testing';
     showHold(belt.rpm);
     const msg = !c ? 'Connect to the ESP32 conveyor ("FreshBelt") over Bluetooth.'
       : belt.state === 'testing' ? `Motor test: turning ${belt.back ? 'backward' : 'forward'}…`
-      : belt.state === 'stopped' ? 'Motor off.' : 'Motor on.';
+      : belt.state === 'stopped' ? 'Motor off. It starts when Check food finds food.'
+      : belt.timed ? `Motor on, stops by itself after ${Math.max(belt.timed / 1000, holdSeconds(belt.rpm)).toFixed(1).replace('.0', '')} s.` : 'Motor on until you tap Motor off.';
     setStatus(msg);
     renderSession();
     renderMeasure();
@@ -506,7 +525,6 @@
     const c = belt.cfg;
     if (!c) return;
     $('bGate').value = (c.gateMs / 1000).toFixed(1);
-    $('bClear').value = (c.clearMs / 1000).toFixed(1);
     $('bSort').checked = c.sort;
     if (Number.isFinite(c.rest)) $('bRest').value = c.rest;
     if (Number.isFinite(c.push)) $('bPush').value = c.push;
@@ -520,7 +538,7 @@
     // Read the whole form first: each answer from the ESP32 fills it in again.
     const lines = [
       'RPM|' + $('bSpeed').value,
-      `CFG|${sec('bGate', 0.2, 20)}|${sec('bClear', 0.2, 5)}`,
+      `CFG|${sec('bGate', 0.2, 20)}|${belt.cfg.clearMs}`,
       'SORT|' + ($('bSort').checked ? 1 : 0),
       `SA|${deg('bRest')}|${deg('bPush')}`,
     ];
@@ -546,6 +564,7 @@
     $('beltTestArm').onclick = () => send('TSORT');
     $('beltSave').onclick = save;
     $('bSpeed').oninput = () => showSpeed(+$('bSpeed').value);
+    $('bRun').onchange = $('bServo').onchange = (e) => { e.target.blur(); sendTimes(); };
     $('bSpeed').onchange = () => send('RPM|' + $('bSpeed').value);
     // Escape on a laptop: emergency stop.
     addEventListener('keydown', (e) => {
