@@ -228,14 +228,8 @@ body { position: relative; }
 .belt-form input[type=range] { padding: 0; accent-color: var(--orange); }
 .belt-form output { font-weight: 400; color: var(--muted); }
 
-/* belt motor: mode + speed with the safe mark */
-.motor { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 24px; align-items: center; margin-top: 14px; }
-@media (max-width: 760px) { .motor { grid-template-columns: minmax(0, 1fr); } }
-.motor-mode { display: inline-flex; border: 2px solid var(--green); border-radius: 12px; overflow: hidden; justify-self: start; }
-.motor-mode button { min-height: 44px; padding: 8px 14px; border: 0; background: #fff; color: var(--green); font: inherit; font-weight: 700; cursor: pointer; }
-.motor-mode button.on { background: var(--green); color: #fff; }
-.motor-mode button:disabled { opacity: .55; cursor: not-allowed; }
-.motor-mode button:focus-visible { outline: 3px solid var(--orange); outline-offset: -3px; }
+/* belt motor speed with the safe mark */
+.motor { margin-top: 14px; }
 .speed label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 14px; font-weight: 600; }
 .speed output { color: var(--green); }
 .speed output.fast { color: var(--spoiled); }

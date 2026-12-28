@@ -1,9 +1,9 @@
 /*
   FreshBelt: connects FreshScan to the ESP32 conveyor over Bluetooth (Web Bluetooth,
-  Nordic UART Service). When the belt stops with food under the camera the ESP32
-  sends AT|n; we scan with the camera and answer R|n|verdict|index|label. The ESP32
-  then follows the card: spoiled ones are pushed into the tray by the servo half way
-  along, the rest fall off the end. The scene in the panel mirrors that.
+  Nordic UART Service). The person taps Check food, the app scans once and sends
+  R|verdict|index|label. The ESP32 then follows the card: spoiled ones are pushed into
+  the tray by the servo half way along, the rest fall off the end. The motor is switched
+  on and off by hand. The scene in the panel mirrors all that.
   Protocol details are at the top of firmware/FreshBelt_ESP32/FreshBelt_ESP32.ino.
 */
 (function () {
@@ -13,19 +13,18 @@
   const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
   const RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';  // we write
   const TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';  // ESP32 notifies
-  const VERDICT_NAME = { fresh: 'Fresh', soon: 'Eat soon', spoiled: 'Spoiled', other: 'Not food', unsure: 'Not sure', timeout: 'No answer' };
+  const VERDICT_NAME = { fresh: 'Fresh', soon: 'Eat soon', spoiled: 'Spoiled', other: 'Not food', unsure: 'Not sure' };
 
   const SAFE_RPM = 40;   // default speed and the mark on the slider
   const REF_RPM = 30;    // travel times are given at this speed
   // Scene positions in % of its width (match .scene in styles.css).
   const CAM_X = 14, ARM_X = 43, END_X = 84;
 
-  // Cards the demo "scans" when there is no camera. null = an empty place on the belt.
+  // Cards the demo "scans" with its sample button.
   const SAMPLES = [
     { icon: 'apple', name: 'Apple', verdict: 'fresh', index: 94 },
     { icon: 'banana', name: 'Banana', verdict: 'spoiled', index: 9 },
     { icon: 'bread', name: 'Bread', verdict: 'fresh', index: 88 },
-    null,
     { icon: 'strawberry', name: 'Strawberry', verdict: 'soon', index: 55 },
     { icon: 'fish', name: 'Fish', verdict: 'spoiled', index: 14 },
     { icon: 'tomato', name: 'Tomato', verdict: 'fresh', index: 91 },
@@ -37,7 +36,7 @@
     connected: false, state: 'stopped', cfg: null,
     stats: noStats(),
     log: [],
-    motor: 'A', rpm: SAFE_RPM, fw: 0,
+    rpm: SAFE_RPM,
     travel: 0,        // how far the belt has moved, in ms at 30 RPM
     cards: [],        // cards drawn on the belt
     lastScan: null,
@@ -149,15 +148,11 @@
     render();
   }
 
-  const canScan = () => { const a = window.FreshScanApp; return Boolean(a && a.cameraOn() && a.net && a.samples.length); };
-
-  function scanSample(n) {
+  function scanSample() {
     const s = SAMPLES[belt.sampleNo++ % SAMPLES.length];
-    if (!s && belt.motor === 'M') { scanSample(n); return; }
-    if (!s) { send(`R|${n}|other||`); return; }
     belt.lastScan = { verdict: s.verdict, index: s.index, label: s.name, icon: s.icon };
     window.FreshScanApp.say(s.verdict);
-    send(`R|${n}|${s.verdict}|${s.index}|${s.name}`);
+    send(`R|${s.verdict}|${s.index}|${s.name}`);
   }
 
   // The ESP32 sends one message per notification (no newline); a newline also splits.
@@ -166,19 +161,15 @@
   }
 
   // ---------- messages from the ESP32 ----------
-  async function handle(line) {
+  function handle(line) {
     if (!line) return;
     const f = line.split('|');
     switch (f[0]) {
       case 'HELLO':
-        if (!(parseFloat(f[2]) >= 2.1)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch.'); break; }
-        belt.cfg = { mode: f[3], runMs: +f[4], dwellMs: +f[6], timeoutMs: +f[7], settleMs: +f[8], sort: f[9] === '1', rest: +f[11], push: +f[12], gateMs: +f[14], clearMs: +f[15] };
-        belt.fw = parseFloat(f[2]);
-        belt.rpm = +f[5] || SAFE_RPM;
-        belt.motor = f[13] === 'M' ? 'M' : 'A';
-        if (f[10] === '0') {   // the board has just been switched on
-          forgetCards();
-        }
+        if (!(parseFloat(f[2]) >= 3)) { toast('The ESP32 has old firmware. Upload the new FreshBelt_ESP32 sketch (3.0).'); break; }
+        belt.rpm = +f[3] || SAFE_RPM;
+        belt.cfg = { sort: f[4] === '1', rest: +f[6], push: +f[7], gateMs: +f[8], clearMs: +f[9] };
+        if (f[5] === '0') forgetCards();   // the board has just been switched on
         fillForm();
         render();
         break;
@@ -187,10 +178,8 @@
         belt.state = f[1];
         belt.back = f[1] === 'testing' && f[2] === 'B';
         if (f[1] === 'testing') forgetCards();   // the ESP32 forgets them too
-        if (f[1] === 'waiting') { belt.current = +f[2]; belt.empty = false; }
-        if (f[1] === 'stopped') belt.empty = false;
         if (measure.step === 2) {
-          if (f[1] === 'manual') measure.running = true;
+          if (f[1] === 'on') measure.running = true;
           else if (f[1] === 'stopped' && measure.running) { endMeasure(); toast('Timing setup cancelled: the belt stopped.'); }
         }
         render();
@@ -203,10 +192,6 @@
         showSpeed(belt.rpm);
         renderHwTest();
         break;
-      case 'MOTOR':
-        belt.motor = f[1] === 'M' ? 'M' : 'A';
-        render();
-        break;
       case 'CARD':
         cardScanned(+f[1], f[2], f[3] === '1');
         break;
@@ -214,7 +199,7 @@
         const n = +f[1], old = belt.cards.find((x) => x.n === n);
         if (old) removeCard(old);
         belt.log = belt.log.filter((x) => x.n !== n || x.done);
-        belt.empty = true;
+        toast('No food found, so nothing to sort.');
         render();
         break;
       }
@@ -223,9 +208,6 @@
         hwTest.servo = f[1] === '1' && f[2] === '0';   // card 0 = servo test
         renderHwTest();
         nextTest();
-        break;
-      case 'AT':
-        await scanItem(+f[1]);
         break;
       case 'DONE': {
         const v = f[2];
@@ -254,42 +236,14 @@
     }
   }
 
-  // Food is under the camera: scan it and send the answer back.
-  async function scanItem(n) {
-    const app = window.FreshScanApp;
-    belt.current = n;
-    setStatus(`Item ${n} under the camera, scanning…`);
-    if (belt.demo && !canScan()) {
-      const demo = belt.demo;
-      setTimeout(() => { if (belt.demo === demo && belt.state === 'waiting') scanSample(n); }, 900);
-      return;
-    }
-    if (!app || !app.cameraOn()) {
-      toast('Turn on the camera so the conveyor items can be scanned.');
-      await send(`R|${n}|unsure||Camera off`);
-      return;
-    }
-    const r = await app.check(true, { wait: true, source: 'belt' });
-    if (!r) { await send(`R|${n}|unsure||Not trained`); return; }
-    const idx = r.verdict === 'other' || r.verdict === 'unsure' ? '' : r.index;
-    rememberScan(r, idx);
-    await send(`R|${n}|${r.verdict}|${idx}|${field(r.top.name)}`);
-  }
-
-  // The person taps Check food: the servo reacts by itself. In automatic mode this works
-  // while the belt is stopped; when it runs, the belt asks for its own scans.
-  belt.manualResult = (r) => {
-    if (!belt.connected || belt.state === 'testing') return;
-    if (belt.motor === 'A' && (belt.state !== 'stopped' || !(belt.fw >= 2.3))) return;
-    const idx = r.verdict === 'other' || r.verdict === 'unsure' ? '' : r.index;
-    rememberScan(r, idx);
-    send(`R|0|${r.verdict}|${idx}|${field(r.top.name)}`);
-  };
-
-  function rememberScan(r, index) {
+  // A Check food result, from the camera or an uploaded photo: the servo reacts to it.
+  belt.result = (r) => {
+    if (!belt.connected || !belt.cfg || belt.state === 'testing') return;
+    const index = r.verdict === 'other' || r.verdict === 'unsure' ? '' : r.index;
     const c = window.FreshScanApp.lastCanvas;
     belt.lastScan = { verdict: r.verdict, index, label: r.top.name, pic: c ? c.toDataURL('image/jpeg', 0.6) : '' };
-  }
+    send(`R|${r.verdict}|${index}|${field(r.top.name)}`);
+  };
 
   // The ESP32 accepted a scan and is now following that card.
   function cardScanned(n, verdict, bad) {
@@ -298,16 +252,15 @@
     // Same number again = the same card was checked twice before the belt moved.
     belt.log = belt.log.filter((x) => x.n !== n || x.done);
     belt.log.unshift({ n, verdict, index: s.index, label: s.label, at: Date.now() });
-
     const old = belt.cards.find((x) => x.n === n);
     if (old) removeCard(old);
-    if (verdict !== 'other') addCard(n, verdict, bad, s.pic, s.icon);   // "Not food" is usually the empty belt
+    addCard(n, verdict, bad, s.pic, s.icon);
     popup(verdict, bad);
     render();
   }
 
   // ---------- conveyor animation ----------
-  const running = () => belt.connected && (['moving', 'manual', 'testing'].includes(belt.state));
+  const running = () => belt.connected && (['on', 'moving', 'testing'].includes(belt.state));
   const gateMs = () => (belt.cfg && belt.cfg.gateMs) || 2000;
   let tickAt = 0, looping = false, popTimer;
 
@@ -377,7 +330,7 @@
 
   function popup(verdict, bad) {
     const p = $('scPop');
-    const hold = running() || belt.motor === 'A' && belt.state !== 'stopped' ? 'Servo closed until it is in the tray' : 'Servo closed, start the belt';
+    const hold = running() ? 'Servo closed until it is in the tray' : 'Servo closed, switch the motor on';
     const text = {
       fresh: ['✓ Good food', 'Rides to the end'],
       soon: ['! Eat soon', bad ? hold : 'Rides to the end'],
@@ -405,7 +358,8 @@
     const out = $('bSpeedOut');
     out.textContent = `${rpm} RPM · ${rpm > SAFE_RPM ? 'above safe speed, cards may slip' : rpm === SAFE_RPM ? 'safe speed' : 'safe'}`;
     out.classList.toggle('fast', rpm > SAFE_RPM);
-    showHold(rpm);  }
+    showHold(rpm);
+  }
 
   // ---------- hardware test ----------
   const TEST_S = 10;
@@ -420,21 +374,21 @@
   function endTests() { hwTest.queue = []; hwTest.servo = false; }
 
   function renderHwTest() {
-    const old = belt.connected && belt.fw < 2.2, motor = belt.state === 'testing';
+    const motor = belt.state === 'testing';
     const busy = motor || hwTest.servo || hwTest.queue.length > 0;
-    $('motorTestMsg').textContent = old ? 'Upload the new FreshBelt_ESP32 sketch (2.2) to use the hardware test.'
-      : hwTest.servo ? `Servo: ${belt.cfg.rest}° to ${belt.cfg.push}° and back.`
+    $('motorTestMsg').textContent = hwTest.servo ? `Servo: ${belt.cfg.rest}° to ${belt.cfg.push}° and back.`
       : motor ? `Gear motor turning ${belt.back ? 'backward' : 'forward'} at ${belt.rpm} RPM.`
       : `Take all cards off the belt and keep hands clear of the servo arm. The motor turns for ${TEST_S} s: at ${belt.rpm} RPM you should count about ${turns()} turns. "Test both" runs the motor forward and backward for 3 s each, then the servo.`;
     ['testFwd', 'testBack', 'beltTestArm', 'testBoth'].forEach((id) => {
-      $(id).disabled = !belt.connected || !belt.cfg || old || busy || belt.state !== 'stopped' || measure.step > 0;
+      $(id).disabled = !belt.connected || !belt.cfg || busy || belt.state !== 'stopped' || measure.step > 0;
     });
     $('testStop').disabled = !busy;
   }
+
   // ---------- timing setup ----------
   // Two taps measure the belt travel from the camera to the servo. Travel is counted
   // in ms at 30 RPM, so it is right at any speed.
-  const measure = { step: 0, from: 0, running: false, motor: 'A' };
+  const measure = { step: 0, from: 0, running: false };
 
   function endMeasure() {
     measure.step = 0;
@@ -446,10 +400,9 @@
   async function measureNext() {
     if (measure.step === 0) { measure.step = 1; render(); return; }
     if (measure.step === 1) {
-      Object.assign(measure, { step: 2, running: false, motor: belt.motor, from: belt.travel });
+      Object.assign(measure, { step: 2, running: false, from: belt.travel });
       addCard(-1, '', false);
       render();
-      await send('MOTOR|M');
       await send('RUN');
       return;
     }
@@ -457,11 +410,9 @@
     const ms = Math.round(belt.travel - measure.from);
     endMeasure();
     await send('STOP');
-    if (measure.motor === 'A') await send('MOTOR|A');
     if (ms < 200 || ms > 20000) toast('That was too ' + (ms < 200 ? 'short' : 'long') + ' to be right. Please try again.');
     else {
-      const c = belt.cfg;
-      await send(`CFG|${c.runMs}|${belt.rpm}|${c.dwellMs}|${c.timeoutMs}|${c.settleMs}|${ms}|${c.clearMs}`);
+      await send(`CFG|${ms}|${belt.cfg.clearMs}`);
       toast(`Travel time set to ${(ms / 1000).toFixed(1)} s. Take the card off the belt.`);
     }
     render();
@@ -471,14 +422,14 @@
     const moved = measure.step === 2;
     endMeasure();
     render();
-    if (moved) { await send('STOP'); if (measure.motor === 'A') await send('MOTOR|A'); }
+    if (moved) await send('STOP');
   }
 
   function renderMeasure() {
     const { step, running: on } = measure;
     $('measureMsg').textContent = ['Measures how long a card takes from the camera to the servo and fills in the travel time.',
-      'Put a card under the camera. Tap the button and the belt starts moving.',
-      on ? 'Tap the moment the card reaches the servo arm.' : 'Starting the belt…'][step];
+      'Put a card under the camera. Tap the button and the motor starts.',
+      on ? 'Tap the moment the card reaches the servo arm.' : 'Starting the motor…'][step];
     $('measureGo').textContent = ['Start timing setup', 'Card leaves the camera', 'Card is at the servo'][step];
     $('measureGo').disabled = !belt.connected || !belt.cfg || (step < 2 ? belt.state !== 'stopped' : !on);
     $('measureCancel').hidden = step === 0;
@@ -532,33 +483,17 @@
     $('beltConnect').hidden = demo;
     $('beltDemo').hidden = c && !demo;
     $('beltDemo').textContent = demo ? 'Exit demo' : 'Try demo';
-    $('beltSample').hidden = !demo || belt.motor !== 'M';
+    $('beltSample').hidden = !demo;
     document.body.classList.toggle('belt-live', c);
     $('beltChip').className = 'chip-belt ' + (demo ? 'demo' : c ? 'on' : '');
     $('beltChip').textContent = demo ? 'Demo, no ESP32' : c ? 'Connected' : 'Not connected';
-    ['beltRun', 'beltStop', 'beltSave', 'beltJog'].forEach((id) => { $(id).disabled = !c; });
-    const manual = belt.motor === 'M';
-    ['motorAuto', 'motorManual', 'bSpeed'].forEach((id) => { $(id).disabled = !c; });
-    [['motorAuto', !manual], ['motorManual', manual]].forEach(([id, on]) => {
-      $(id).classList.toggle('on', on);
-      $(id).setAttribute('aria-checked', String(on));
-    });
-    $('beltRun').disabled = !c || belt.state !== 'stopped';
-    $('beltRun').textContent = manual ? 'Motor on' : 'Start belt';
-    $('beltStop').textContent = manual ? 'Motor off' : 'STOP';
-    $('motorHint').textContent = manual
-      ? 'You switch the motor on and off. Put a card under the camera and tap Check food: the servo still reacts by itself.'
-      : 'The belt stops for each scan and moves on by itself. While it is stopped you can also tap Check food.';
+    ['beltStop', 'beltSave', 'beltJog', 'bSpeed'].forEach((id) => { $(id).disabled = !c; });
+    $('beltRun').disabled = !c || belt.state !== 'stopped' || measure.step > 0;
+    $('beltSample').disabled = belt.state === 'testing';
     showHold(belt.rpm);
-    $('scene').classList.toggle('scanning', c && belt.state === 'waiting');
     const msg = !c ? 'Connect to the ESP32 conveyor ("FreshBelt") over Bluetooth.'
-      : belt.state === 'moving' ? (belt.empty ? 'No card there, moving on…' : 'Belt moving…')
-      : belt.state === 'waiting' ? `Item ${belt.current || ''} under the camera, scanning…`
-      : belt.state === 'showing' ? 'Showing result…'
       : belt.state === 'testing' ? `Motor test: turning ${belt.back ? 'backward' : 'forward'}…`
-      : belt.state === 'manual' ? 'Motor on (manual).'
-      : manual ? 'Motor off (manual).'
-      : 'Belt stopped.';
+      : belt.state === 'stopped' ? 'Motor off.' : 'Motor on.';
     setStatus(msg);
     renderSession();
     renderMeasure();
@@ -570,13 +505,8 @@
   function fillForm() {
     const c = belt.cfg;
     if (!c) return;
-    $('bMode').value = c.mode === 'S' ? 'S' : 'T';
-    $('bRun').value = (c.runMs / 1000).toFixed(1);
     $('bGate').value = (c.gateMs / 1000).toFixed(1);
     $('bClear').value = (c.clearMs / 1000).toFixed(1);
-    $('bDwell').value = (c.dwellMs / 1000).toFixed(1);
-    $('bSettle').value = (c.settleMs / 1000).toFixed(1);
-    $('bTimeout').value = Math.round(c.timeoutMs / 1000);
     $('bSort').checked = c.sort;
     if (Number.isFinite(c.rest)) $('bRest').value = c.rest;
     if (Number.isFinite(c.push)) $('bPush').value = c.push;
@@ -589,8 +519,8 @@
     const deg = (id) => Math.max(0, Math.min(180, parseInt($(id).value, 10) || 0));
     // Read the whole form first: each answer from the ESP32 fills it in again.
     const lines = [
-      'MODE|' + $('bMode').value,
-      `CFG|${sec('bRun', 0.3, 20)}|${$('bSpeed').value}|${sec('bDwell', 0.2, 10)}|${sec('bTimeout', 2, 60)}|${sec('bSettle', 0, 3)}|${sec('bGate', 0.2, 20)}|${sec('bClear', 0.2, 5)}`,
+      'RPM|' + $('bSpeed').value,
+      `CFG|${sec('bGate', 0.2, 20)}|${sec('bClear', 0.2, 5)}`,
       'SORT|' + ($('bSort').checked ? 1 : 0),
       `SA|${deg('bRest')}|${deg('bPush')}`,
     ];
@@ -600,13 +530,9 @@
 
   function bind() {
     $('beltConnect').onclick = () => (belt.connected ? disconnect() : connect());
-    $('beltRun').onclick = async () => {
-      const app = window.FreshScanApp;
-      if (belt.motor === 'A' && !belt.demo && app && !app.cameraOn()) await app.startCamera();
-      send('RUN');
-    };
+    $('beltRun').onclick = () => send('RUN');
     $('beltDemo').onclick = () => (belt.demo ? stopDemo() : startDemo());
-    $('beltSample').onclick = () => scanSample(0);
+    $('beltSample').onclick = scanSample;
     $('testFwd').onclick = () => send(`TMOTOR|F|${TEST_S * 1000}`);
     $('testBack').onclick = () => send(`TMOTOR|B|${TEST_S * 1000}`);
     $('testStop').onclick = () => send('STOP');
@@ -619,8 +545,6 @@
     $('beltJog').onclick = () => send('JOG|400');
     $('beltTestArm').onclick = () => send('TSORT');
     $('beltSave').onclick = save;
-    $('motorAuto').onclick = () => send('MOTOR|A');
-    $('motorManual').onclick = () => send('MOTOR|M');
     $('bSpeed').oninput = () => showSpeed(+$('bSpeed').value);
     $('bSpeed').onchange = () => send('RPM|' + $('bSpeed').value);
     // Escape on a laptop: emergency stop.

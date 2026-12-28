@@ -132,10 +132,10 @@
 
   // What Check looks at: a few camera frames (or the photo and a flipped copy),
   // each with a zoomed centre crop, averaged so one blurry frame can't flip the result.
-  async function checkViews(src, quick) {
+  async function checkViews(src) {
     const views = [];
     if (src === $('video')) {
-      const frames = quick ? 1 : 3;
+      const frames = 3;
       for (let i = 0; i < frames; i++) {
         const c = crop(src, 224);
         views.push(c, zoom(c, 0.8));
@@ -177,6 +177,7 @@
     $('camHint').hidden = true;
     $('camBox').classList.add('on');
     $('btnCam').textContent = 'Turn off camera';
+    clearResult();
     $('btnSwitch').disabled = false;
     refreshButtons();
   }
@@ -221,30 +222,31 @@
   }
 
   // ---------- check mode ----------
-  async function check(logIt, extra) {
+  // Only the Check food button calls this: one click = one scan of the camera
+  // picture or the uploaded photo. More clicks do nothing until it has finished.
+  async function check() {
     const src = currentSource();
-    if (!src || !app.net) return null;
-    if (app.busy) { if (!extra || !extra.wait) return null; while (app.busy) await wait(50); }
-    if (!app.samples.length) { showUntrained(); return null; }
+    if (!src || !app.net || app.busy) return;
+    if (!app.samples.length) { showUntrained(); return; }
     app.busy = true;
-    let result = null;
+    refreshButtons();
     try {
-      const views = await checkViews(src, !logIt);
+      const fromCamera = src === $('video');
+      const views = await checkViews(src);
       const c = views[0];
-      const vec = await embedMany(views);
-      const r = K.classify(vec, app.samples, app.labels);
-      result = r;
+      const r = K.classify(await embedMany(views), app.samples, app.labels);
+      const now = currentSource();
+      if (now && now !== src) return;   // the picture was swapped meanwhile: wait for a new click
       showResult(r);
-      if (logIt) { app.lastCanvas = c; renderFix(); }
-      const emptyBelt = extra && extra.source === 'belt' && r && r.verdict === 'other';
-      if (logIt && r && !emptyBelt) {   // an empty belt isn't a check worth keeping
+      app.lastCanvas = c;
+      renderFix();
+      if (r) {
         say(r.verdict);
-        // Check food button: the conveyor gets the result too, so the servo can react.
-        if (src === $('video') && !(extra && extra.source === 'belt') && window.FreshBelt) window.FreshBelt.manualResult(r);
-        if (src === $('video')) flash();
-        await D.logScan({
+        if (window.FreshBelt) window.FreshBelt.result(r);   // the servo reacts to it
+        if (fromCamera) flash();
+        D.logScan({
           at: Date.now(), verdict: r.verdict, index: r.index, label: r.top.name, food: r.top.food,
-          confidence: Math.round(r.confidence * 100) / 100, source: (extra && extra.source) || (src === $('video') ? 'camera' : 'upload'),
+          confidence: Math.round(r.confidence * 100) / 100, source: fromCamera ? 'camera' : 'upload',
           thumb: thumbOf(c, 64, 0.6),
         });
         renderRecent();
@@ -253,8 +255,15 @@
       toast(e.message || 'Check failed');
     } finally {
       app.busy = false;
+      refreshButtons();
     }
-    return result;
+  }
+
+  // A new picture is waiting: don't leave the last food's result next to it.
+  function clearResult() {
+    $('resBody').hidden = true;
+    $('resEmpty').hidden = false;
+    $('resEmpty').innerHTML = 'Put the food in front of the camera or upload a photo, then tap <b>Check food</b>. One tap = one scan.';
   }
 
   // "Wrong? It's actually…" adds the last checked photo to the right label (admin only).
@@ -414,7 +423,9 @@
 
   function refreshButtons() {
     const ready = Boolean(app.net);
-    $('btnCheck').disabled = !ready || !currentSource();
+    $('btnCheck').disabled = !ready || app.busy || !currentSource();
+    $('btnCheck').textContent = app.busy ? 'Checking…' : 'Check food';
+    $('scene').classList.toggle('scanning', app.busy);
     $('btnCap').disabled = !ready || !app.stream;
     $('btnBurst').disabled = !ready || !app.stream;
   }
@@ -444,11 +455,11 @@
         $('video').hidden = true;
         $('camHint').hidden = true;
         refreshButtons();
-        if (!$('viewCheck').hidden) check(true);
+        if (!$('viewCheck').hidden) clearResult();   // wait for Check food
         else teach([img]).catch((er) => toast(er.message));
       } catch (er) { toast(er.message); }
     };
-    $('btnCheck').onclick = () => check(true);
+    $('btnCheck').onclick = check;
     $('fixPick').onclick = async (e) => {
       const b = e.target.closest('button[data-id]');
       if (!b || !app.lastCanvas) return;
@@ -611,9 +622,6 @@
     if (!app.samples.length) showUntrained();
   }
 
-  app.check = check;
-  app.cameraOn = () => Boolean(app.stream);
-  app.startCamera = startCamera;
   app.toast = toast;
   app.say = say;
   window.FreshScanApp = app;

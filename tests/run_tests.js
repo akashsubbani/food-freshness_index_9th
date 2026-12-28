@@ -101,38 +101,34 @@ async function call(mod, method, url, body, headers) {
     return { out, say: d.receive, run: (ms) => { for (let i = 0; i < ms; i += 20) d.step(20); }, has: (l) => out.includes(l) };
   };
   await t('good card: servo stays put, card rides to the end', () => {
-    const b = belt(); b.say('RUN'); b.run(4100); assert(b.has('AT|1'));
-    b.say('R|1|fresh|90|x'); b.run(5000);
+    const b = belt(); b.say('R|fresh|90|x'); b.say('RUN'); b.run(5000);
     assert(b.has('DONE|1|fresh|belt')); assert(!b.out.some((l) => l.startsWith('GATE')));
   });
   await t('spoiled card: servo closes, card goes in the tray, servo opens', () => {
-    const b = belt(); b.say('RUN'); b.run(4100); b.say('R|1|spoiled|5|x'); b.run(100);
+    const b = belt(); b.say('RUN'); b.say('R|spoiled|5|x'); b.run(100);
     assert(b.has('GATE|1|1')); assert(!b.has('GATE|0')); b.run(5000);
     assert(b.has('DONE|1|spoiled|spoiled')); assert(b.has('GATE|0'));
   });
-  await t('empty belt is skipped at once and its number is used again', () => {
-    const b = belt(); b.say('RUN'); b.run(4100); b.out.length = 0; b.say('R|1|other||');
-    assert.deepStrictEqual(b.out, ['EMPTY|1', 'STATE|moving']); b.run(4100); assert(b.has('AT|1'));
-  });
-  await t('STOP during a scan: the card is scanned again on restart', () => {
-    const b = belt(); b.say('RUN'); b.run(4100); b.say('STOP'); b.say('R|1|fresh|90|x'); b.out.length = 0;
-    b.say('RUN'); b.run(600);
-    assert.deepStrictEqual(b.out, ['STATE|waiting|1', 'AT|1']);
-  });
-
   await t('servo stays closed for the travel time at the motor speed', () => {
-    for (const [mode, rpm] of [['A', 20], ['A', 40], ['M', 20], ['M', 60]]) {
-      const b = belt(); b.say('RPM|' + rpm); b.say('MOTOR|' + mode); b.say('R|0|spoiled|5|x'); b.run(3000);
+    for (const rpm of [20, 40, 60]) {
+      const b = belt(); b.say('RPM|' + rpm); b.say('R|spoiled|5|x'); b.run(3000);
       assert(b.has('GATE|1|1') && !b.has('GATE|0'), 'closed while the belt is stopped');
       const ms = 3000 * 30 / rpm; b.say('RUN'); b.run(ms - 100); assert(!b.has('GATE|0'), `too short at ${rpm}`);
       b.run(200); assert(b.has('GATE|0') && b.has('DONE|1|spoiled|spoiled'), `too long at ${rpm}`);
     }
   });
-  await t('checking by hand never starts the belt', () => {
-    for (const v of ['fresh', 'spoiled', 'other']) { const b = belt(); b.say(`R|0|${v}|5|x`); b.run(3000); assert(!b.out.some((l) => l.startsWith('STATE'))); }
+  await t('nothing is automatic: a check never moves the belt, the motor runs until it is switched off', () => {
+    for (const v of ['fresh', 'spoiled', 'other']) { const b = belt(); b.say(`R|${v}|5|x`); b.run(3000); assert(!b.out.some((l) => l.startsWith('STATE'))); }
+    const b = belt(); b.say('RUN'); b.run(60000); assert.deepStrictEqual(b.out, ['STATE|on']);
+    b.say('STOP'); b.run(60000); assert.deepStrictEqual(b.out, ['STATE|on', 'STATE|stopped']);
+  });
+  await t('same card checked again replaces its result; no food frees the number', () => {
+    const b = belt(); b.say('R|spoiled|5|x'); b.say('R|fresh|90|x'); assert(b.has('CARD|1|spoiled|1') && b.has('CARD|1|fresh|0'));
+    b.say('R|other||'); assert(b.has('EMPTY|1')); b.say('R|soon|50|x'); assert(b.has('CARD|1|soon|0'));
+    b.say('RUN'); b.run(100); b.say('R|fresh|90|x'); assert(b.has('CARD|2|fresh|0'));
   });
   await t('motor test: turns, stops by itself, forgets cards', () => {
-    const b = belt(); b.say('RUN'); b.run(4100); b.say('R|1|spoiled|5|x'); b.say('TMOTOR|B|1000');
+    const b = belt(); b.say('RUN'); b.say('R|spoiled|5|x'); b.say('TMOTOR|B|1000');
     assert(b.has('ERR|Stop the belt first')); b.say('STOP'); b.out.length = 0; b.say('TMOTOR|B|1000'); b.run(1100);
     assert.strictEqual(b.out[0], 'STATE|testing|B'); assert(b.has('STATE|stopped'));
     b.say('RUN'); b.run(3400); assert(!b.out.some((l) => l.startsWith('DONE')));
